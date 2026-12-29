@@ -172,6 +172,15 @@ async function boot() {
   document.addEventListener('contextmenu', stop);
   document.addEventListener('dblclick', stop, { passive: false });
   document.addEventListener('visibilitychange', () => { if (document.hidden) game.pause(); last = performance.now(); });
+  // iOS only lets audio start inside touchend / click / keydown (not pointerdown), so unlock here as well.
+  let lastUnlock = 0;
+  const unlock = () => {
+    const now = performance.now();
+    if (now - lastUnlock < 800) return;
+    lastUnlock = now;
+    try { game.audio.unlock(); } catch (err) { reportError('audio', err); }
+  };
+  for (const type of ['touchend', 'click', 'keydown']) window.addEventListener(type, unlock, { capture: true, passive: true });
 
   let done = 0;
   for (const name of MODULES) {
