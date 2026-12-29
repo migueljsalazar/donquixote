@@ -292,7 +292,8 @@ export function detectQuality(params) {
 export function applyTier(q, tier) {
   q.tier = tier;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  q.pixelRatio = Math.min(dpr, tier === 2 ? 2 : tier === 1 ? 1.5 : 1);
+  // Phones start a notch below native resolution: at 3x screens the extra pixels cost far more than they show.
+  q.pixelRatio = Math.min(dpr, tier === 2 ? (q.mobile ? 1.5 : 2) : tier === 1 ? (q.mobile ? 1.25 : 1.5) : 1);
   q.shadowSize = tier === 2 ? 2048 : tier === 1 ? 1024 : 0;   // 0 = no shadows
   q.density = tier === 2 ? 1 : tier === 1 ? 0.6 : 0.3;
   q.postfx = tier >= 1;
