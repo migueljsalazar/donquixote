@@ -281,7 +281,9 @@ function createPlayer(game) {
 export function detectQuality(params) {
   const forced = params.get('q');
   const ua = navigator.userAgent || '';
-  const mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(ua));
+  let coarse = false;
+  try { coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { /* older webviews */ }
+  const mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(ua)) || coarse;
   const mem = navigator.deviceMemory || 4;
   let tier = mobile ? 1 : 2;
   if (mobile && /iPhone|iPad|Mac/.test(ua)) tier = 2;       // modern Apple GPUs are strong; adaptive res protects us
