@@ -309,8 +309,12 @@ function snap(game) {
   p.pos.y = game.world.heightAt(p.pos.x, p.pos.z);
   placeRoot(p);
   // let the models settle into their rest pose instantly, then refresh the lance points
+  // (the factory models clamp dt and smooth their inputs, so one big step leaves a fallen horse / slumped
+  //  knight still lying down at the start of a retry: step them ~2 s with footfalls muted)
   driveModels(0, game);
-  driveModels(1, game);
+  const ff = S.horse.onFootfall; S.horse.onFootfall = null;
+  for (let i = 0; i < 40; i++) driveModels(0.05, game);
+  S.horse.onFootfall = ff;
   readLance(game);
   p.lance.prevTip.copy(p.lance.tip);
 }
@@ -409,6 +413,30 @@ function ride(dt, game) {
   if (p.lance.couch > 0.5) rate *= 0.72;
   const canTurn = clamp01(p.speed / 1.5 + 0.35);            // a standing horse pivots slowly
   p.yaw -= S.steer * rate * canTurn * dt;
+  // ---- lance aim assist: with the lance couched the charge is gently drawn onto the nearest weak point
+  // ahead (within 30 m and ~30 degrees), so a thumb on a phone lands solid hits without pixel steering.
+  if (control && p.lance.couch > 0.6 && p.speed > 4) {
+    const ens = game.enemies;
+    let best = 1e9, bestD = 0;
+    for (let i = 0; i < ens.length; i++) {
+      const e = ens[i];
+      if (!e || !e.alive || !e.weakPoints) continue;
+      for (let j = 0; j < e.weakPoints.length; j++) {
+        const w = e.weakPoints[j];
+        if (!w || w.active !== true || w.trample || !w.pos) continue;
+        const wx = w.pos.x - p.pos.x, wz = w.pos.z - p.pos.z;
+        const dist = Math.sqrt(wx * wx + wz * wz);
+        if (dist > 30 || dist < 2.5) continue;
+        let dy = Math.atan2(wx, wz) - p.yaw;
+        dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        const ady = dy < 0 ? -dy : dy;
+        if (ady > (dist < 14 ? 0.85 : 0.55)) continue;        // wider cone up close, where thumbs over-steer
+        const score = ady * 30 + dist - (w.mult || 1) * 4;
+        if (score < best) { best = score; bestD = dy; }
+      }
+    }
+    if (best < 1e9) p.yaw += bestD * (1 - Math.exp(-2.6 * dt));
+  }
   p.turn = damp(p.turn, S.steer * clamp01(0.35 + p.speed / 12), 5, dt);
 
   // ---- integrate
@@ -459,14 +487,23 @@ function collide(dt, game) {
     const nx = dx / d, nz = dz / d;
     p.pos.x = e.pos.x + nx * min; p.pos.z = e.pos.z + nz * min;
     const into = -(fx * nx + fz * nz);                      // 1 = dead-on
+    if (into > 0) {
+      // Rocinante shies round the obstacle instead of sticking to it: swing the heading toward the
+      // tangent that best matches where we were already going, so a charge at an ankle becomes a pass.
+      let tx = -nz, tz = nx;
+      if (fx * tx + fz * tz < 0) { tx = nz; tz = -nx; }
+      let dy = Math.atan2(tx, tz) - p.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      p.yaw += dy * (1 - Math.exp(-(3 + 5 * into) * dt));
+    }
     if (into > 0.5 && p.speed > 4 && S.bumpCd <= 0) {
-      p.speed *= 0.4;                                       // a head-on bump costs 60% of the speed
-      p.vel.x += nx * 2.5; p.vel.z += nz * 2.5;
-      S.recoil = Math.max(S.recoil, 0.5);
-      S.bumpCd = 0.6;
-      game.fx.shake(0.25, 0.25);
-    } else if (into > 0) {
-      p.speed = Math.max(0, p.speed - p.speed * into * Math.min(1, 3 * dt));
+      p.speed *= 0.8;                                       // a head-on bump costs a fifth of the speed
+      p.vel.x += nx * 1.5; p.vel.z += nz * 1.5;
+      S.recoil = Math.max(S.recoil, 0.35);
+      S.bumpCd = 0.8;
+      game.fx.shake(0.18, 0.2);
+    } else if (into > 0 && p.speed > 7) {
+      p.speed = Math.max(7, p.speed - p.speed * into * Math.min(1, 1.2 * dt));
     }
   }
   const obs = game.world.obstacles;
@@ -482,7 +519,7 @@ function collide(dt, game) {
     const nx = dx / d, nz = dz / d;
     p.pos.x = o.x + nx * min; p.pos.z = o.z + nz * min;     // slide along the surface
     const into = Math.max(0, -(fx * nx + fz * nz));
-    p.speed = Math.max(0, p.speed - p.speed * into * Math.min(1, 6 * dt));
+    p.speed = Math.max(Math.min(p.speed, 5.5), p.speed - p.speed * into * Math.min(1, 6 * dt));   // glance off scenery at a trot, never stall dead
   }
 }
 

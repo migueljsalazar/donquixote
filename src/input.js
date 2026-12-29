@@ -27,7 +27,8 @@ const ICONS = {
 const CSS = `
 #dq-input{position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity .35s ease;
   --u:1px;font-family:var(--font-display,serif);color:var(--gold,#e9c77b);-webkit-user-select:none;user-select:none}
-#dq-input.on{opacity:1}
+/* above the HUD layer (z 20) only while playing, so letterbox bars never cover the controls; menus exist only in other states */
+#dq-input.on{opacity:1;z-index:21}
 #dq-input *{box-sizing:border-box;touch-action:none;-webkit-tap-highlight-color:transparent}
 #dq-input svg{display:block;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .dqi-zone{position:absolute;left:0;top:${TOP_EXCLUDE * 100}%;bottom:0;width:50%}
@@ -91,6 +92,7 @@ const CSS = `
 let gameRef = null;
 let root = null, stickEl = null, knobEl = null, lanceEl = null, spurEl = null;
 let unit = 1;                 // px per layout unit
+let layoutW = 0, layoutH = 0; // viewport size at the last real layout change
 let shown = false;            // controls visible (state === 'playing')
 let lefty = false;
 
@@ -298,6 +300,10 @@ function layout() {
   const w = window.innerWidth || 390, h = window.innerHeight || 844;
   unit = clamp(Math.min(w, h) / 390, 0.82, 1.5);
   root.style.setProperty('--u', unit.toFixed(3) + 'px');
+  // 'resize' is also emitted for pixel-ratio-only changes (render.js adaptive resolution, quality tier):
+  // the CSS geometry is unchanged then, and dropping a held stick / lance mid-charge would be a bug.
+  if (w === layoutW && h === layoutH) return;
+  layoutW = w; layoutH = h;
   // geometry changed under any finger that is down: start clean
   releaseTouches();
 }

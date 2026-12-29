@@ -5,7 +5,7 @@
 import * as THREE from './three.js';
 import { clamp, clamp01, damp, angleDiff, wrapAngle, easeOutBack, smoothstep, TAU } from './util.js';
 
-const MAX_SPEED = 11.5, ACCEL = 5, DECEL = 8, TURN_RATE = 1.6;
+const MAX_SPEED = 13, ACCEL = 5, DECEL = 8, TURN_RATE = 1.6;
 const FOLLOW_BACK = 13, FOLLOW_RIGHT = 6;
 const SAFE_DIST = 45, RESUPPLY_SAFE = 30, HAND_DIST = 5.5;
 const LOST_DIST = 150, RESEAT_DIST = 45;
@@ -326,6 +326,7 @@ function simulate(dt, game) {
   if (st === 'title' || st === 'loading') {
     seat(game, 0.8, 3.5);
     S.mode = 'idle';
+    clearMarker(game);
     return;
   }
   if (st === 'dead') {
@@ -337,6 +338,7 @@ function simulate(dt, game) {
   }
   if (st !== 'playing') {                       // victory etc.: ease to a halt where he stands
     S.mode = 'idle';
+    clearMarker(game);
     drive(game, S.pos.x, S.pos.z, dt, 1, 0, faceP);
     return;
   }
@@ -355,6 +357,7 @@ function simulate(dt, game) {
     _t.copy(S.pos); safeTarget(game, _t, SAFE_DIST); S.pos.x = _t.x; S.pos.z = _t.z;
     S.yaw = Math.atan2(p.pos.x - S.pos.x, p.pos.z - S.pos.z);
     S.speed = Math.min(MAX_SPEED, p.speed);
+    S.snap = true;                              // new ground: take its height at once instead of easing from the old spot
   }
 
   const broken = p.lance && p.lance.intact === false;
@@ -386,7 +389,7 @@ function simulate(dt, game) {
       game.hud.toast('A fresh lance!', 2.2);
       p.heal(8);
       game.addScore(150, S.pos, 'RE-ARMED');
-      game.audio.play('lanceReady', { pos: S.pos, volume: 0.9 });
+      // (audio.js plays 'lanceReady' on the 'lance:restore' event restoreLance() just emitted)
       S.flourish = 1.5; S.handed++; S.brokenT = 0;
     }
   } else if (S.flourish > 0) {
@@ -518,6 +521,21 @@ function present(dt, game) {
   }
 }
 
+// --------------------------------------------------------------------------- perf: shadow-pass gating
+// Sancho usually rides behind the chase camera, where neither he nor his long low-sun shadow can be seen.
+// His ~34 shadow-pass draw calls are only paid while he, or the far end of his shadow, is in front of the camera.
+const _casters = [];
+let _castOn = true;
+function gateShadows(game) {
+  if (_casters.length === 0) return;
+  const e = game.camera.matrixWorld.elements, sd = game.world.sunDir;
+  const fx = -e[8], fy = -e[9], fz = -e[10];
+  const d0 = (S.pos.x - e[12]) * fx + (S.pos.y - e[13]) * fy + (S.pos.z - e[14]) * fz;
+  const d1 = d0 - (sd.x * fx + sd.z * fz) * 10;      // shadow tip, cast away from the sun
+  const on = d0 > -1.5 || d1 > -1.5;
+  if (on !== _castOn) { _castOn = on; for (let i = 0; i < _casters.length; i++) _casters[i].castShadow = on; }
+}
+
 // --------------------------------------------------------------------------- module
 export default {
   name: 'sancho',
@@ -573,6 +591,8 @@ export default {
     S.lancePivot = buildLance(matte);
     root.add(S.lancePivot);
     game.scene.add(root);
+    _casters.length = 0; _castOn = true;
+    root.traverse((o) => { if (o.isMesh && o.castShadow) _casters.push(o); });
 
     game.world.sancho = _pub;
     reset(game);
@@ -594,6 +614,7 @@ export default {
       if (dt > 0) simulate(dt, game);
       else if (game.state === 'title' || game.state === 'loading') seat(game, 0.8, 3.5);
       present(dt, game);
+      gateShadows(game);
     } catch (err) {
       if (!S.warned) { S.warned = true; console.warn('[module:sancho] update failed', err); }
     }

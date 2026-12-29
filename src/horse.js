@@ -381,6 +381,7 @@ function createHorse(opts = {}) {
   }
   const saddle = new THREE.Object3D(); saddle.name = 'saddle';
   saddle.position.set(0, kind === 'donkey' ? 1.5 : SADDLE_Y + 0.045, kind === 'donkey' ? 0.0 : SADDLE_Z);
+  saddle.scale.setScalar(1 / size);   // riders keep their true size on every mount (donkey rig is 0.7x)
   body.add(saddle);
 
   // legs: 0 LF, 1 RF, 2 LH, 3 RH   (left is +X)
@@ -469,7 +470,7 @@ function createHorse(opts = {}) {
       pitch.position.y = HIP_Y + bob - rearE * 0.1;
       const fall = deadT * deadT * (1 + 0.18 * Math.sin(deadT * Math.PI));   // accelerate, then settle
       rig.rotation.z = turnS * 0.2 * smoothstep(1, 12, v) * alive + idle * alive * Math.sin(time * 0.31 + seed) * 0.012 + fall * (Math.PI / 2 - 0.1);
-      rig.position.y = fall * 0.25 * size;
+      rig.position.y = (0.04 + fall * 0.25) * size;   // +4 cm: hoof soles sit on the ground instead of sinking
       torso.scale.x = 1 + breath * 0.012 * (0.4 + 0.6 * idle) + smoothstep(8, 20, v) * 0.008 * Math.sin(ph);
 
       // ---- neck & head: pump opposite the hindquarters' drive, nod at the walk, stretch at the gallop
@@ -512,7 +513,8 @@ function createHorse(opts = {}) {
           gy += lift * (fore ? 1 : 0.8) * h * (1 - 0.25 * u);
           toe = Math.sin(Math.pow(u, 0.7) * Math.PI) * (0.5 + 0.9 * smoothstep(1, 10, v)) * move;
         }
-        if (move > 0.02 && lp < L.lp && alive > 0.5 && rearS < 0.5 && inst.onFootfall) {
+        // a real strike wraps lp by ~1; small backward drifts come from the gait-offset blend and are not strikes
+        if (move > 0.02 && L.lp - lp > 0.5 && alive > 0.5 && rearS < 0.5 && inst.onFootfall) {
           _v.set(L.x, 0, D.restZ + stance * 0.5).applyMatrix4(rig.matrixWorld);
           inst.onFootfall(i, _v, clamp(0.25 + v / 16, 0, 1));
         }

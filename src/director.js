@@ -443,7 +443,7 @@ function updateIntro(game) {
       game.events.emit('chapter:start', { index: ENDLESS, title: 'THE ROAD GOES EVER ON', subtitle: 'Endless adventures' });
       say(DQ, 'Onward, Sancho! While one giant yet walks the earth, my arm shall know no rest!', 1);
     }
-    game.audio.play('chapter', {});
+    // (audio.js plays the 'chapter' sting itself on 'chapter:start' — playing it here too doubled it)
   }
   if (S.t >= 1.0) beginWave(game);
 }
@@ -466,6 +466,7 @@ function updateTargets(dt, game) {
     if (!tr.woke && m > 0.5) {
       tr.woke = true;
       say(DQ, draw('dqWake'), 0);
+      if (e.type === 'giant') setObjective('Fell the giant — strike its ankles');
     }
     if (e.staggered && !tr.staggered) say(SANCHO, draw('stagger'), 2);
     tr.staggered = !!e.staggered;
@@ -478,6 +479,7 @@ function updateTargets(dt, game) {
     if (nearest.staggered) hint('heart', 'It kneels — charge the burning heart!');
     else if (m > 0.5 && nearest.type === 'giant') hint('ankles', 'Strike the glowing ankles at a full gallop');
     else if (nearD < 150) hint('lance', 'Hold LANCE to couch your lance');
+    else if (!game.chapter && nearD < 900) hint('steer', game.quality.mobile ? 'Drag the left side of the screen to steer' : 'Steer with A / D or the arrow keys');
     if (S.hints.lance && p.stamina > 0.5 && nearD < 320) hint('spur', 'SPUR for a shattering charge');
   }
   if (S.wantShieldHint && hint('shield', 'Raise your SHIELD against blows')) S.wantShieldHint = false;
@@ -493,7 +495,7 @@ function updateTargets(dt, game) {
       S.focusLabel = named ? String(nearest.name || 'GIANT').toUpperCase()
         : nearest.type === 'giant' ? 'WINDMILL' : nearest.type === 'rival' ? 'A KNIGHT' : 'DUST CLOUD';
     }
-    if (S.markerT <= 0) { S.markerT = 0.5; game.hud.marker('target', nearest.pos, S.focusLabel); }
+    game.hud.marker('target', nearest.pos, S.focusLabel);   // every frame: hud.js copies the position, so a throttle makes the marker lag a moving foe
     if (m > 0.5 && nearest.maxHp > 0 && nearest.type !== 'rival') {   // rival.js drives its own bar
       game.hud.bossBar(nearest.name || '', clamp(nearest.hp / nearest.maxHp, 0, 1));
       S.bossShown = true;

@@ -325,6 +325,10 @@ function spawnRival(game, opts) {
     game.events.emit('footfall', _footfall);
   };
 
+  // shadow casters are gated by distance (the shadow map never reaches him beyond ~60 m): halves his draw calls while far
+  r._casters = []; r._castOn = true;
+  group.traverse((o) => { if (o.isMesh && o.castShadow) r._casters.push(o); });
+
   placeVisual(game, r);
   driveRigs(r, 0);
   updateTargets(game, r, 1e9, 1);
@@ -466,6 +470,8 @@ function updateAlive(game, r, dt) {
   const ahead = dx * fx + dz * fz;
   const bearing = Math.atan2(dx, dz);
   let turnWant = 0, couchWant = 0, rearWant = 0, speedWant = 0, accel = 5, decel = 7;
+  const castOn = dist < (r._castOn ? 64 : 56);
+  if (castOn !== r._castOn) { r._castOn = castOn; for (let i = 0; i < r._casters.length; i++) r._casters[i].castShadow = castOn; }
 
   if (game.state === 'dead' && r.state !== 'halt') { r.state = 'halt'; r.t = 0; }
   r.t += dt;

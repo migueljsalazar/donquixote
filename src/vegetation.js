@@ -345,6 +345,15 @@ function buildBoulder() {
 
 function buildScatter(game) {
   S.scatterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  // backlit foliage: a little warm sun transmission so crowns seen against the low sun read as olive, not black
+  S.scatterMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+#if NUM_DIR_LIGHTS > 0
+  totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color * (0.045 + 0.11 * max(dot(-normal, directionalLights[0].direction), 0.0));
+#else
+  totalEmissiveRadiance += diffuseColor.rgb * 0.3;
+#endif`);
+  };
   S.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0 });
   const make = (name, geo, mat, cap) => {
     const m = new THREE.InstancedMesh(geo, mat, cap);

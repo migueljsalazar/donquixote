@@ -498,7 +498,8 @@ function generateCell(world, cx, cz) {
 /** Push solid circles for one item (walls: two circles along the run; venta: corners + wall mids). */
 function addSolids(it, out) {
   const c = Math.cos(it.yaw), s = Math.sin(it.yaw);
-  if (it.kind === 'wall' || it.kind === 'fence') {
+  if (it.kind === 'fence') return;                 // low rails: a galloping horse clears them — never stall a charge
+  if (it.kind === 'wall') {
     out.push({ x: it.x + c * 0.75, z: it.z - s * 0.75, r: it.r, owner: 'props' }, { x: it.x - c * 0.75, z: it.z + s * 0.75, r: it.r, owner: 'props' });
   } else if (it.kind === 'venta') {
     const pts = [[-6.5, -4.2], [0, -4.2], [6.5, -4.2], [-6.5, 0], [6.5, 0], [-6.5, 4.2], [-3.6, 4.2], [3.6, 4.2], [6.5, 4.2], [12, 4.4]];
@@ -530,7 +531,7 @@ function rebuild(game, force) {
   for (const c of S.cells.values()) {
     for (const it of c.items) {
       const mesh = S.meshes[it.kind], n = S.counts[it.kind];
-      if (n >= CAPS[it.kind]) continue;
+      if (n >= CAPS[it.kind]) { it.live = false; continue; }   // not drawn => must not stay solid / perchable
       it.live = !nearWindmill(world, it.x, it.z, it.kind === 'venta' ? 42 : 30);
       if (!it.live) continue;
       _eul.set(it.tiltX, it.yaw, it.tiltZ);

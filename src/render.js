@@ -89,7 +89,7 @@ uniform sampler2D tSrc; uniform vec2 uSun; uniform vec3 uColor; uniform float uS
 varying vec2 vUv;
 void main() {
   vec2 stepv = (uSun - vUv) * (0.86 / float(${RAY_TAPS}));
-  float jit = fract(sin(dot(gl_FragCoord.xy + uTime * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
+  float jit = fract(sin(dot(gl_FragCoord.xy + fract(uTime * 3.17) * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
   vec2 p = vUv + stepv * jit;
   float illum = 1.0, acc = 0.0;
   for (int i = 0; i < ${RAY_TAPS}; i++) {
@@ -138,7 +138,8 @@ void main() {
   vec2 dn = dir * vec2(max(uAspect, 1.0), max(1.0 / uAspect, 1.0)) * 2.0;   // -1..1 on the short axis
   float r2 = dot(dn, dn);
   float edge = smoothstep(0.25, 1.6, r2);
-  float ca = (0.0016 + uMadness * 0.0022) * r2 + uImpact * (0.004 + 0.012 * r2);
+  float r2c = min(r2, 2.0);                       // wide screens: do not let the long-axis edges fringe
+  float ca = (0.0006 + uMadness * 0.0009) * r2c + uImpact * (0.003 + 0.007 * r2c);
 
   vec3 hdr;
   float blur = uBlur + uSpeedBlur * edge;
@@ -146,9 +147,11 @@ void main() {
     // spectral radial blur: 6 taps toward the centre; red weighted outward, blue inward -> blur + aberration at once
     vec3 acc = vec3(0.0), wsum = vec3(0.0);
     float span = blur + ca * 2.0;
+    // per-pixel jitter turns the 6 discrete ghost images into fine noise (the grain hides it)
+    float jt = hash(gl_FragCoord.xy + fract(uTime * 3.17) * vec2(71.0, 113.0)) - 0.5;
     for (int i = 0; i < 6; i++) {
-      float t = float(i) / 5.0;
-      vec3 w = vec3(1.0 - t, 1.0 - abs(t - 0.5) * 2.0, t) + 0.35;
+      float t = clamp((float(i) + jt) / 5.0, 0.0, 1.0);
+      vec3 w = vec3(1.0 - t, 1.0 - abs(t - 0.5) * 2.0, t) + 1.0;
       acc += texture2D(tScene, 0.5 + dir * (1.0 + ca - span * t)).rgb * w;
       wsum += w;
     }
@@ -163,7 +166,7 @@ void main() {
   hdr += texture2D(tRays, uv).rgb * uRays;
 
   float pulse = sin(uTime * 1.35) * 0.5 + 0.5;
-  hdr *= uExposure * (1.0 + uMadness * (pulse * 0.07 - 0.03));
+  hdr *= uExposure * (1.0 + uMadness * (0.38 + pulse * 0.06));   // the storm is dark: open up so the fight stays readable
 
   vec3 c = toSRGB(acesFilmic(hdr));
 
@@ -179,20 +182,20 @@ void main() {
   g = mix(vec3(l), g, 1.05);
   // madness: blood and ash — crush blacks, raise contrast, keep the reds, drain green / blue
   float m = uMadness;
-  vec3 mg = max(g - 0.02, 0.0) / 0.98;
-  mg = (mg - 0.5) * 1.12 + 0.52;
+  vec3 mg = (g - 0.5) * 1.06 + 0.52;
   float ml = dot(mg, vec3(0.2126, 0.7152, 0.0722));
   float warm = max(mg.r - max(mg.g, mg.b), 0.0);
-  vec3 ash = mix(mg, vec3(ml), 0.5);
-  ash += vec3(1.0, 0.22, 0.0) * warm * 0.75;
-  ash *= vec3(1.13, 0.93, 0.80);
-  ash += vec3(0.05, 0.0, -0.01) * (1.0 - smoothstep(0.0, 0.35, ml));   // embers in the shadows
-  g = mix(g, ash, m);
+  vec3 ash = mix(mg, vec3(ml), 0.38);
+  ash += vec3(1.0, 0.22, 0.0) * warm * 0.4;
+  ash *= vec3(1.08, 0.96, 0.88);
+  // cold steel in the shadows against the red sky: silhouettes separate instead of sinking into one red
+  ash += vec3(0.012, 0.03, 0.055) * (1.0 - smoothstep(0.0, 0.32, ml));
+  g = mix(g, ash, m * 0.9);
   c = mix(c, clamp(g, 0.0, 1.0), uGrade);
 
   // vignette (always on, heavier in the vision)
   float vig = smoothstep(0.35, 2.4, r2);
-  c *= 1.0 - vig * (0.24 + uMadness * (0.20 + pulse * 0.07) + uImpact * 0.15);
+  c *= 1.0 - vig * (0.22 + uMadness * (0.08 + pulse * 0.05) + uImpact * 0.15);
   // warm white impact flash (<= 0.25)
   c += vec3(1.0, 0.93, 0.80) * min(uImpact * 0.25, 0.25) * (0.55 + 0.45 * (1.0 - vig));
   // film grain: animated, luma weighted (lives in the mids and shadows), doubles as dither
@@ -214,7 +217,7 @@ const S = {
   passes: 0, msaa: 0,
   impulse: 0, speedBlur: 0, clock: 0, rayVis: 0,
   // adaptive resolution governor
-  avgMs: 16, sinceStart: 0, slowT: 0, fastT: 0, cooldown: 0, manual: false,
+  avgMs: 16, sinceStart: 0, slowT: 0, fastT: 0, cooldown: 0, manual: false, pinHits: 0, pinned30: false,
 };
 const M = {};               // materials
 let quad = null, quadScene = null, quadCam = null, black = null;
@@ -250,8 +253,11 @@ function disposeTargets() {
 }
 
 function wantedSamples() {
-  const tier = S.game.quality.tier;
-  return Math.min(tier >= 2 ? 4 : tier === 1 ? 2 : 0, S.maxSamples);
+  const q = S.game.quality, tier = q.tier;
+  // perf: at a retina pixel ratio (>= 1.75) 2x MSAA is indistinguishable from 4x on a phone screen and
+  // halves the bandwidth of the half-float HDR scene target; 4x is kept for low pixel ratios only.
+  const want = tier >= 2 ? (q.pixelRatio >= 1.75 ? 2 : 4) : tier === 1 ? 2 : 0;
+  return Math.min(want, S.maxSamples);
 }
 
 /** (Re)build render targets to match the drawing buffer. Returns false when there is nothing to draw into. */
@@ -274,7 +280,26 @@ function ensureTargets() {
     rays: makeTarget(d(w / 4), d(h / 4), type),
   };
   S.tw = w; S.th = h; S.tsamples = samples; S.msaa = samples; S.dirty = false;
+  // iOS Safari / odd drivers: an incomplete framebuffer renders BLACK without throwing. Verify once per
+  // rebuild and step down: no MSAA -> 8-bit -> (throw) plain rendering.
+  if (!targetsComplete()) {
+    if (samples > 0) { S.maxSamples = 0; S.dirty = true; return ensureTargets(); }
+    if (S.hdr) { S.hdr = false; S.dirty = true; return ensureTargets(); }
+    throw new Error('render targets are framebuffer-incomplete');
+  }
   return true;
+}
+
+function targetsComplete() {
+  const r = S.renderer, gl = r.getContext(), t = S.targets;
+  let ok = true;
+  try {
+    r.setRenderTarget(t.scene);
+    ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    if (ok) { r.setRenderTarget(t.half); ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; }
+  } catch (e) { ok = false; }
+  r.setRenderTarget(null);
+  return ok || gl.isContextLost();
 }
 
 function blit(material, target) {
@@ -318,8 +343,24 @@ function renderPlain(game) {
   r.toneMapping = THREE.ACESFilmicToneMapping;
   r.toneMappingExposure = exposureOf(game);
   r.setRenderTarget(null);
+  if (S.warm !== game.quality.tier) prewarm(game);
   r.render(game.scene, game.camera);
   S.passes = 0;
+}
+
+// perf: materials that only enter the scene mid-fight (modules push hidden Object3Ds into game.prewarm) are compiled
+// once per quality tier against the real lights / shadows / render target, so their first appearance does not hitch.
+// Must be called with the scene's render target and tone mapping already set.
+function prewarm(game) {
+  S.warm = game.quality.tier;
+  const list = game.prewarm;
+  if (!S.renderer.compile) return;
+  // hidden scene objects too (lance trail, shockwave rings, LOD twins): compile() walks invisible nodes
+  try { S.renderer.compile(game.scene, game.camera); } catch (err) { /* compiled on first use instead */ }
+  if (!list) return;
+  for (let i = 0; i < list.length; i++) {
+    try { S.renderer.compile(list[i], game.camera, game.scene); } catch (err) { /* compiled on first use instead */ }
+  }
 }
 
 function exposureOf(game) {
@@ -335,6 +376,7 @@ function renderPost(game) {
   const prevTone = r.toneMapping;
   r.toneMapping = THREE.NoToneMapping;
   r.setRenderTarget(t.scene);
+  if (S.warm !== game.quality.tier) prewarm(game);
   r.render(game.scene, game.camera);
   r.toneMapping = prevTone;
 
@@ -388,7 +430,7 @@ function renderPost(game) {
   c.uGrade.value = dbg.grade !== false ? 1 : 0;
   c.uTime.value = S.clock;
   c.uImpact.value = S.impulse;
-  c.uBlur.value = S.impulse * 0.07;
+  c.uBlur.value = S.impulse * 0.05;
   c.uSpeedBlur.value = S.speedBlur;
   c.uAspect.value = S.tw / S.th;
   blit(M.composite, null);
@@ -432,15 +474,24 @@ function governor(game) {
 
   const q = game.quality;
   const floor = (window.devicePixelRatio || 1) >= 2 ? 1.0 : 0.75;
-  if (S.avgMs > 21) {
+  // iOS Low Power Mode (and some in-app web views) pin rAF to 30 fps: the frame time sits at ~33 ms whatever
+  // we shed. Three resolution drops that leave it there mean the display, not the GPU, is the limit — stop
+  // degrading (keep shadows + post) and from then on only react to genuinely slow frames.
+  if (S.pinned30 && S.avgMs < 25) { S.pinned30 = false; S.pinHits = 0; }
+  if (S.avgMs > (S.pinned30 ? 42 : 21)) {
     S.slowT += raw; S.fastT = 0;
     if (q.pixelRatio > floor + 0.001) {
       if (S.slowT >= 2) {
+        if (!S.pinned30 && S.avgMs > 31 && S.avgMs < 36) {
+          if (++S.pinHits > 3) { S.pinned30 = true; S.slowT = 0; return; }
+        } else S.pinHits = 0;
         game.setPixelRatio(Math.max(floor, q.pixelRatio - 0.15));
         S.slowT = 0; S.cooldown = 3;
       }
     } else if (S.slowT >= 4 && q.tier > 0) {
       game.setQualityTier(q.tier - 1);
+      // applyTier resets pixelRatio to the new tier's cap (e.g. 1.0 -> 1.5): a "downgrade" must not ADD pixels
+      if (q.pixelRatio > floor + 0.001) game.setPixelRatio(floor);
       S.slowT = 0; S.cooldown = 3;
     }
   } else if (S.avgMs < 13) {
@@ -529,7 +580,7 @@ export default {
     if (S.impulse < 0.002) S.impulse = 0;
     const p = game.player;
     const sprint = p && game.state === 'playing' ? smoothstep(15, Math.max(16, p.sprintSpeed || 21), p.speed || 0) : 0;
-    S.speedBlur = damp(S.speedBlur, sprint * 0.035, 5, raw);
+    S.speedBlur = damp(S.speedBlur, sprint * 0.028, 5, raw);
     if (S.speedBlur < 0.0004) S.speedBlur = 0;
     if (!S.manual) governor(game);
   },

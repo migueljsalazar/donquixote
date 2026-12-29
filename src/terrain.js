@@ -19,6 +19,10 @@ const N = 96;                      // cells per side of every level
 const N1 = N + 1;                  // vertices per side
 const HS = N + 3;                  // scratch height samples per side (one extra lattice ring for normals)
 const CELLS = [2, 6, 18, 54];      // metres per cell, per level
+// Coarse levels continue UNDER finer ones, but a coarse lattice cuts across hollows and the road cut, so it
+// measurably pokes ABOVE the true ground (6 m: 8 cm, 18 m: 0.6 m, 54 m: 1.5 m near the rider) and buries
+// hooves / grass. Sink each coarse level by its worst-case error; the step at a LOD edge is < 2 px.
+const SINK = [0, 0.12, 0.7, 2.0];
 const ROWS_PER_FRAME = 8;          // height rows sampled per frame while a level re-centres
 const PSIZE = 190;                 // mean field parcel size (m)
 const PGRID = 64;                  // parcel lookup table is PGRID x PGRID, wraps every ~12 km
@@ -191,7 +195,8 @@ vec3 tGround(vec2 p, float h, vec3 n, float dist, out vec3 grad, out float rough
   float road = 1.0 - smoothstep(2.0, 3.3, rdw);
   float verge = (1.0 - smoothstep(3.0, 6.5, rdw)) * (1.0 - road);
   col = mix(col, vec3(${C_VERGE.join(',')}) * (0.75 + 0.6 * tNoise(p * 1.3)), verge * 0.7);
-  float rut = exp(-pow((rd - 0.75) / 0.24, 2.0));
+  float rutQ = (rd - 0.75) / 0.24;                 // NOT pow(x, 2.0): x < 0 on the road centre -> NaN on strict drivers
+  float rut = exp(-rutQ * rutQ);
   vec3 roadCol = vec3(${C_ROAD.join(',')}) * (0.9 + 0.2 * tNoise(p * vec2(0.9, 0.25)));
   roadCol = mix(roadCol, vec3(0.38, 0.31, 0.17), (1.0 - smoothstep(0.1, 0.45, rd)) * 0.35 * smoothstep(0.4, 0.7, m1));
   roadCol *= 1.0 - 0.24 * rut;
@@ -213,7 +218,7 @@ vec3 tGround(vec2 p, float h, vec3 n, float dist, out vec3 grad, out float rough
   }
   // Quixote's vision: the earth darkens and cools, and ember-lit cracks open underfoot
   col = mix(col, col * vec3(0.52, 0.42, 0.45), uMad * 0.75);
-  float crack = smoothstep(0.03, 0.0, abs(tNoise(p * 0.11) - 0.5)) * smoothstep(0.35, 0.7, tNoise(p * 0.031 + 5.0));
+  float crack = (1.0 - smoothstep(0.0, 0.03, abs(tNoise(p * 0.11) - 0.5))) * smoothstep(0.35, 0.7, tNoise(p * 0.031 + 5.0));
   glow = crack * uMad * smoothstep(0.25, 1.0, uMad) * (1.0 - smoothstep(60.0, 260.0, dist)) * 0.7;
   grad = vec3(g.x, 0.0, g.y);
   return col;
@@ -306,7 +311,7 @@ function commit(L) {
       // central differences on the lattice -> normal (-dh/dx, 1, -dh/dz)
       const nx = H[o - 1] - H[o + 1], nz = H[o - HS] - H[o + HS], ny = 2 * s;
       const inv = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
-      P[k] = x0 + i * s; P[k + 1] = H[o]; P[k + 2] = z;
+      P[k] = x0 + i * s; P[k + 1] = H[o] - L.sink; P[k + 2] = z;
       Q[k] = nx * inv; Q[k + 1] = ny * inv; Q[k + 2] = nz * inv;
     }
   }
@@ -343,7 +348,7 @@ export default {
     for (let l = 0; l < CELLS.length; l++) {
       const material = makeMaterial(l);
       const L = {
-        cell: CELLS[l],
+        cell: CELLS[l], sink: SINK[l],
         thresh: CELLS[l] * 6,                    // re-centre after drifting this far
         meshes: [makeMesh(index, material, l), makeMesh(index, material, l)],
         heights: new Float32Array(HS * HS),

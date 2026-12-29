@@ -194,6 +194,10 @@ void main(){
   float alpha = a3.a * clamp(u / max(a5.z, 1e-3), 0.0, 1.0) * (1.0 - smoothstep(a5.w, 1.0, u));
 
   vec4 mv = viewMatrix * vec4(p, 1.0);
+  // perf: a puff close enough to fill the screen is pure overdraw (riding through a dust cloud stacked hundreds of
+  // full-screen blended layers): fade it out as it nears the camera and drop it once invisible.
+  alpha *= smoothstep(0.8, 2.2, -mv.z / max(s, 0.02));
+  if (alpha < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vUv = vec2(0.0); vColor = vec4(0.0); vFog = 0.0; return; }
   vec2 c = position.xy;
   float stretch = max(a5.y, 0.0);
   if (stretch > 0.0) {
@@ -849,6 +853,14 @@ function updateTrail(dt, game) {
     const prev = trailPts[(trailHead - Math.max(i - 1, 0) + TRAIL_N) % TRAIL_N];
     const next = trailPts[(trailHead - Math.min(i + 1, TRAIL_N - 1) + TRAIL_N) % TRAIL_N];
     const age = trailAge[idx];
+    if (i > 0 && age >= TRAIL_LIFE) {
+      // expired point: its stored position is stale (world origin on first use, or wherever the previous
+      // trail ended) — collapse it onto the newer neighbour so no ribbon segment streaks across the world
+      const o2 = i * 6, f2 = i * 4;
+      P[o2] = P[o2 + 3] = P[o2 - 6]; P[o2 + 1] = P[o2 + 4] = P[o2 - 5]; P[o2 + 2] = P[o2 + 5] = P[o2 - 4];
+      F[f2] = 0; F[f2 + 1] = -1; F[f2 + 2] = 0; F[f2 + 3] = 1;
+      continue;
+    }
     const k = clamp01(1 - age / TRAIL_LIFE) * (1 - i / (TRAIL_N - 1));
     // camera-facing ribbon: side = tangent x view
     _a.subVectors(prev, next);

@@ -341,8 +341,9 @@ export function createGame(canvas) {
 
     fx: {
       burst: noop, shockwave: noop, shake: noop, impact: noop,
-      slowmo(scale, seconds) { game._slow.scale = scale; game._slow.t = Math.max(game._slow.t, seconds); },
-      hitstop(seconds) { game._hitstop = Math.max(game._hitstop, seconds); },
+      // NaN / undefined arguments are ignored: a NaN time scale would poison game.time for the whole session
+      slowmo(scale, seconds) { if (!(scale >= 0) || !(seconds > 0)) return; game._slow.scale = scale; game._slow.t = Math.max(game._slow.t, seconds); },
+      hitstop(seconds) { if (!(seconds > 0)) return; game._hitstop = Math.max(game._hitstop, seconds); },
     },
     audio: { play: noop, unlock: noop, setMuted: noop, muted: false },
     hud: { toast: noop, dialogue: noop, chapterCard: noop, objective: noop, bossBar: noop, marker: noop },

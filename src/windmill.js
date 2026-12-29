@@ -627,7 +627,7 @@ export default {
     spin.sailSpeed = clamp(0.3 + 0.3 * wl, 0.35, 0.7) * (1 + 1.3 * world.madness);
     for (let i = 0; i < sites.length; i++) {
       const s = sites[i];
-      if (s.mill && !s.claimed) s.mill.update(dt, spin);
+      if (s.mill && !s.claimed) s.mill.update(dt, spin);   // giants.js spins the mill of a site it has claimed
     }
   },
 };

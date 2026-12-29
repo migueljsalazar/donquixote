@@ -19,17 +19,20 @@ const SHAFT_REACH = 0.9;        // m of shaft behind the point that also counts
 const WP_COOLDOWN = 0.7;        // s per weak point
 const ENEMY_COOLDOWN = 0.3;     // s per enemy
 const HAZARD_COOLDOWN = 0.5;    // s per hazard
-const MIN_IMPACT = 1.0;         // m/s: below this the lance merely rests against the target
+const MIN_IMPACT = 3.0;         // m/s: below this the lance merely rests against the target
 const GLANCE_SPEED = 5;
 const CRIT_SPEED = 17;
 const REF_SPEED = 15;           // m/s at which a x1 weak point takes BASE_DAMAGE
-const BASE_DAMAGE = 24;
+const BASE_DAMAGE = 30;
+const SHATTER_SPEED = 9;       // m/s: a slower blow never breaks the lance
+const SHATTER_GAP = 3;         // solid hits guaranteed between two shatters (<= 1 in 4)
 const COMBO_TIME = 8;
 const COMBO_CAP = 9;
 const TRAMPLE_RADIUS = 1.3;
 const TRAMPLE_SPEED = 6;
 const MAX_SWEEP = 6;            // m: a longer tip jump is a teleport, not a sweep
 const LOG_SIZE = 20;
+let solidSinceShatter = 0;
 
 // ---- per-run state (cooldowns are stored as the clock time at which the thing is ready again)
 let clock = 0;
@@ -117,6 +120,7 @@ function resetRun(game) {
   hazardReady = new WeakMap();
   comboTimer = 0;
   lanceTimer = -1;
+  solidSinceShatter = 0;
   hintSlow = false;
   lastHurtBlocked = false;
   prevTipValid = false;
@@ -195,7 +199,10 @@ function resolveHit(game, enemy, wp, point, impactSpeed, trample) {
     fx.burst('sparks', hitPoint, { count: Math.round(10 + 30 * strength), dir });
     if (crit || killed) fx.slowmo(0.22, crit && killed ? 1.1 : 0.5);
 
-    if (shatter || (damage > 60 && rnd() < 0.4)) {
+    // The lance only breaks on a solid, fast blow, and never more often than one solid hit in four.
+    if (!glancing) solidSinceShatter++;
+    if (!glancing && !killed && impactSpeed >= SHATTER_SPEED && solidSinceShatter > SHATTER_GAP && (shatter || damage > 60) && rnd() < 0.5) {
+      solidSinceShatter = 0;
       p.breakLance(hitPoint);
       fx.burst('splinters', hitPoint, { count: 24, dir });
       const hasSancho = !!(game.modules && game.modules.sancho);
@@ -245,7 +252,7 @@ function updateLance(game) {
       let closing = 0;
       if (e.vel) closing = -(e.vel.x * _fwd.x + e.vel.z * _fwd.z);
       const impactSpeed = Math.max(0, p.speed + closing);
-      if (impactSpeed < MIN_IMPACT) continue;
+      if (!(impactSpeed >= MIN_IMPACT)) continue;               // also rejects NaN (a bad enemy.vel must not poison hp / score)
       resolveHit(game, e, bestWp, _best, impactSpeed, false);
       if (!lance.intact) break;
     }
@@ -268,7 +275,7 @@ function updateHazards(game) {
       const h = e.hazards[j];
       if (!h || h.active !== true || !h.a || !h.b || !ready(hazardReady, h)) continue;
       const reach = (h.radius || 0.4) + p.radius;
-      if (closestSegSeg(h.a, h.b, _riderA, _riderB, _c1, _c2) >= reach * reach) continue;
+      if (!(closestSegSeg(h.a, h.b, _riderA, _riderB, _c1, _c2) < reach * reach)) continue;   // NaN-safe: a poisoned hazard must miss
       lastHurtBlocked = false;
       const amount = Number.isFinite(h.damage) ? h.damage : 10;
       const landed = p.hurt(amount, _c1, h.kind || 'hit');   // core emits 'player:hurt' synchronously
@@ -451,7 +458,7 @@ export default {
 
       // broken lance: Sancho re-arms the knight; without him (or if he never arrives) it comes back by itself
       if (!p.lance.intact) {
-        if (lanceTimer < 0) lanceTimer = game.modules && game.modules.sancho ? 22 : 5;
+        if (lanceTimer < 0) lanceTimer = game.modules && game.modules.sancho ? 8 : 4;
         lanceTimer -= dt;
         if (lanceTimer <= 0 && p.alive) {
           lanceTimer = -1;

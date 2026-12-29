@@ -194,6 +194,19 @@ function buildAssets() {
     g.fillStyle = '#120402'; g.beginPath(); g.arc(h, h, 7, 0, TAU); g.fill();
   }, true);
 
+  const glowTex = canvasTex(128, (g, s) => {
+    const h = s / 2;
+    g.fillStyle = '#000'; g.fillRect(0, 0, s, s);
+    const grd = g.createRadialGradient(h, h, 0, h, h, h);
+    grd.addColorStop(0, '#ffffff'); grd.addColorStop(0.12, '#fff0b0'); grd.addColorStop(0.3, '#ff9a2a');
+    grd.addColorStop(0.6, '#7a2406'); grd.addColorStop(1, '#000000');
+    g.fillStyle = grd; g.fillRect(0, 0, s, s);
+    g.globalCompositeOperation = 'lighter';                        // four-point star so it reads as a target, not a blob
+    g.strokeStyle = 'rgba(255,220,150,0.55)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(h, 6); g.lineTo(h, s - 6); g.moveTo(6, h); g.lineTo(s - 6, h); g.stroke();
+  }, true);
+  glowTex.wrapS = glowTex.wrapT = THREE.ClampToEdgeWrapping;
+  const matGlow = new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   // --- materials (all created here so nothing compiles mid-fight)
   const matMasonry = new THREE.MeshStandardMaterial({ map: masonry, roughness: 0.93, metalness: 0, emissive: 0xff6a1a, emissiveMap: cracks, emissiveIntensity: 0 });
   const matRough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02, flatShading: true, side: THREE.DoubleSide });
@@ -278,7 +291,7 @@ function buildAssets() {
   const heart = new THREE.CylinderGeometry(1.05, 1.05, 0.4, 18).rotateX(Math.PI / 2);
   const heartRim = bake(new THREE.TorusGeometry(1.1, 0.16, 5, 18), C_IRON, null, 0.1, rnd);
   const rubble = bake(rough(new THREE.IcosahedronGeometry(3.4, 2), 0.7, 0.55), C_STONE, M(0, 0, 0, 0, 0, 0, 1.25, 0.34, 1.1), 0.2, rnd);
-  return { matMasonry, matRough, matSeam, matHeart, matEye, drum, trimGeo, headGeo, eyes, upper, fore, wing, thigh, shin, seam, heart, heartRim, rubble };
+  return { matMasonry, matRough, matSeam, matHeart, matEye, matGlow, drum, trimGeo, headGeo, eyes, upper, fore, wing, thigh, shin, seam, heart, heartRim, rubble };
 }
 
 function mesh(geo, mat, parent, shadow = true) {
@@ -363,6 +376,16 @@ function buildRig(g) {
   root.visible = false;
   root.traverse((o) => { o.frustumCulled = false; });
   G.scene.add(root);
+  // weak-point beacons: world-space glows that sit exactly on the hit spheres (ankleL, ankleR, heart)
+  g.beacon = [];
+  for (let i = 0; i < 3; i++) {
+    const m = mats['glow' + i] = A.matGlow.clone();
+    m.color.setRGB(0, 0, 0);
+    const sp = new THREE.Sprite(m);
+    sp.visible = false; sp.frustumCulled = false; sp.renderOrder = 5;
+    G.scene.add(sp);
+    g.beacon.push(sp);
+  }
 }
 
 function restPose() {
@@ -432,9 +455,9 @@ function spawnGiant(opts = {}) {
     yaw: Math.atan2(G.player.pos.x - pos.x, G.player.pos.z - pos.z),
     walk: Math.PI / 2, stepIdx: 0, speed: 0, moveSpeed: 2.6 + (4.2 - 2.6) * tier / 3,
     action: 'none', actT: 0, actArm: 0, aim: 0, aimBend: 0, swingDone: false, cooldown: 1.6, armToggle: 0, impactDone: false, shockT: 0, linger: 0,
-    ankleHp, ankle: null, ankleLeft: [ankleHp, ankleHp], ankleCum: 0, staggerT: 0, staggerDur: tier >= 3 ? 5 : 6.5, slamDone: false,
+    ankleHp, ankle: null, ankleLeft: [ankleHp, ankleHp], ankleCum: 0, staggerT: 0, staggerDur: tier >= 3 ? 6.5 : tier >= 1 ? 9 : 11,   // long enough to wheel the horse round on a phone slamDone: false,
     flinch: 0, flinchSide: 1, hits: 0, dustT: 1, glow: 0, peakDone: false, crashDone: false,
-    mill: null, millOwned: false, millBase: new THREE.Vector3(), ruin: null, disposed: false,
+    mill: null, millOwned: false, millBase: new THREE.Vector3(), ruin: null, disposed: false, obstacle: null,
     pose: {},
   };
   for (const k of POSE_KEYS) g.pose[k] = 0;
@@ -531,6 +554,7 @@ function beginStagger(g) {
   const e = g.enemy;
   g.phase = 'stagger'; g.staggerT = 0; g.slamDone = false; g.action = 'none';
   e.state = 'stagger'; e.staggered = true;
+  e.vel.set(0, 0, 0);                                               // kneeling: no stale walk velocity in combat's closing speed
   e.weakPoints[0].active = false; e.weakPoints[1].active = false;
   for (let i = 0; i < e.hazards.length; i++) e.hazards[i].active = false;
   G.audio.play('giantRoar', { pos: e.pos, pitch: 0.8, volume: 0.8 });
@@ -561,6 +585,7 @@ function disposeGiant(g) {
   g.disposed = true;
   g.enemy.alive = false;
   if (g.root.parent) g.root.parent.remove(g.root);
+  for (let i = 0; i < g.beacon.length; i++) if (g.beacon[i].parent) g.beacon[i].parent.remove(g.beacon[i]);
   for (const k in g.mats) g.mats[k].dispose();
   if (g.ruin) {
     if (g.ruin.group.parent) g.ruin.group.parent.remove(g.ruin.group);
@@ -576,6 +601,11 @@ function disposeGiant(g) {
     }
   }
   if (g.site) { g.site.claimed = false; g.site.ruined = false; }
+  if (g.obstacle) {
+    const i = G.world.obstacles.indexOf(g.obstacle);
+    if (i >= 0) G.world.obstacles.splice(i, 1);
+    g.obstacle = null;
+  }
 }
 
 // ---------------------------------------------------------------- per-state updates
@@ -886,6 +916,10 @@ function updateDying(g, dt) {
       g.ruin.group.scale.set(1, 0.02, 1);
     }
     if (g.site) g.site.ruined = true;
+    if (!g.obstacle && G.world.obstacles) {                         // the wreck is solid scenery from now on
+      g.obstacle = { x: g.millBase.x, z: g.millBase.z, r: 3.9, owner: 'giants' };
+      G.world.obstacles.push(g.obstacle);
+    }
   }
   // the vision breaks
   e.madness = 1 - smoothstep(2.0, 4.5, t);
@@ -948,10 +982,27 @@ function refreshWorld(g, dt) {
   for (let i = 0; i < 2; i++) {
     const on = e.weakPoints[i].active ? 0.35 + 0.65 * clamp01(g.ankleLeft[i] / g.ankleHp) : 0;
     const mat = i === 0 ? mats.seamL : mats.seamR;
-    mat.color.setScalar(damp(mat.color.r, on * m * (1.3 + 0.5 * pulse), 6, dt));
+    mat.color.setScalar(damp(mat.color.r, on * m * (2.6 + 1.0 * pulse), 6, dt));
     g.seamMesh[i].visible = mat.color.r > 0.02;
   }
   g.heart.scale.setScalar(e.staggered ? 1.12 + 0.08 * beat : 1);
+  // beacons: pulled a little toward the camera so the leg / chest never hides the core of the glow
+  const cam = G.camera.position;
+  for (let i = 0; i < 3; i++) {
+    const wp = e.weakPoints[i], sp = g.beacon[i], bm = sp.material;
+    let want = 0;
+    if (wp.active && e.alive) want = i === 2 ? 2.4 * beat : (0.55 + 0.45 * clamp01(g.ankleLeft[i] / g.ankleHp)) * (1.05 + 0.55 * pulse);
+    const lvl = damp(bm.color.g / 0.62, want, 8, dt);
+    bm.color.setRGB(lvl, lvl * 0.62, lvl * 0.26);
+    sp.visible = lvl > 0.03;
+    if (sp.visible) {
+      _v4.set(cam.x - wp.pos.x, 0, cam.z - wp.pos.z);
+      const l = _v4.length() || 1;
+      const push = Math.min(i === 2 ? 0.6 : 1.5 * g.s, l * 0.5) / l;
+      sp.position.set(wp.pos.x + _v4.x * push, wp.pos.y, wp.pos.z + _v4.z * push);
+      sp.scale.setScalar(wp.radius * (i === 2 ? 3.4 + 0.5 * beat : 2.5 + 0.4 * pulse));
+    }
+  }
 
   // grit sifting from the joints
   if (g.phase === 'fight' || g.phase === 'stagger') {
@@ -999,9 +1050,13 @@ export default {
     try {
       const warm = new THREE.Group();
       for (const m of [A.matMasonry, A.matRough, A.matSeam, A.matHeart, A.matEye]) mesh(A.heart, m, warm, false);
+      warm.add(new THREE.Sprite(A.matGlow));
       game.scene.add(warm);
-      if (game.renderer.compile) game.renderer.compile(game.scene, game.camera);
-      game.scene.remove(warm);
+      try { if (game.renderer.compile) game.renderer.compile(game.scene, game.camera); } catch (err) { /* compile on first use instead */ }
+      game.scene.remove(warm);                                       // always: a failed compile must not leave the warm meshes at the origin
+      // perf: lights, shadows and the HDR target do not exist yet at this point, so render.js compiles this group
+      // again on its first frame against the real configuration (see prewarm() there).
+      (game.prewarm || (game.prewarm = [])).push(warm);
     } catch (err) { /* compile on first use instead */ }
   },
 
@@ -1012,7 +1067,7 @@ export default {
       if (g.disposed || g.phase === 'ruin') continue;
       if (g.phase === 'dormant' || (g.phase === 'awakening' && !g.peakDone)) {
         _millArgs.sailSpeed = g.phase === 'dormant' ? 0.45 : 0.45 + g.t * 1.6;
-        if (g.millOwned && g.mill.update) g.mill.update(dt, _millArgs);
+        if (g.mill.update && g.mill.group.visible) g.mill.update(dt, _millArgs);
       }
       if (g.phase === 'dormant') { updateDormant(g, dt, playing); continue; }
       if (g.phase === 'awakening') updateAwaken(g, dt);

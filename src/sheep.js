@@ -231,7 +231,7 @@ function buildMeshes() {
         vec3 n = normalize(vN); vec3 v = normalize(vV);
         if (!gl_FrontFacing) n = -n;
         float ndl = max(dot(n, uSun), 0.0);
-        float rim = pow(1.0 - abs(dot(n, v)), 2.6);
+        float rim = pow(max(1.0 - abs(dot(n, v)), 0.0), 2.6);
         vec3 base = mix(vCol, mix(vec3(0.42, 0.05, 0.04), vec3(0.55, 0.36, 0.08), vHue), vCloth);
         vec3 col = base * (0.35 + 1.1 * ndl * uSunCol);
         col += (1.0 - vCloth) * pow(max(dot(n, normalize(uSun + v)), 0.0), 48.0) * uSunCol * 0.7;   // steel glint
@@ -559,7 +559,7 @@ function updateStones(dt, a) {
     P.addScaledVector(V, dt);
     hz.b.copy(P);
     const ground = G.world.heightAt(P.x, P.z);
-    hz.active = P.y - ground < 3;                       // only dangerous on the way down, at rider height
+    hz.active = V.y < 0 && P.y - ground < 3;            // only dangerous on the way down, at rider height
     stTrail[s] -= dt;
     if (stTrail[s] <= 0) { stTrail[s] = 0.14; G.fx.burst('dust', P, _one); }
     if (P.y <= ground + 0.05) {
@@ -693,6 +693,9 @@ function updateArmy(dt, game) {
   // --- the vision: ramps in over 3 s once the knight is near, collapses over 2 s when the host breaks
   const dx = p.pos.x - a.pos.x, dz = p.pos.z - a.pos.z;
   const near = dx * dx + dz * dz < VISION_RANGE * VISION_RANGE;
+  // killed from outside (game.killEnemy by the director / a debug skip): run our own rout so the vision
+  // collapses and the controller is dropped — otherwise a dead army keeps world.madness pinned forever
+  if (!a.alive && !a.complete) completeArmy();
   if (a.complete) a.madness = Math.max(0, a.madness - dt / 2);
   else if (near && live) a.madness = Math.min(1, a.madness + dt / 3);
   a.chainT -= dt;

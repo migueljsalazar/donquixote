@@ -104,14 +104,14 @@ void main() {
 
   // sun disc: soft limb, HDR core; in the vision it swells into an ember glaring through the murk
   float r2 = uSunSize * uSunSize * 0.5;                  // 1 - cos(a) ~ a^2 / 2
-  float disc = smoothstep(r2, r2 * 0.45, 1.0 - mu);
-  float limb = 0.55 + 0.45 * smoothstep(r2, 0.0, 1.0 - mu);
+  float disc = 1.0 - smoothstep(r2 * 0.45, r2, 1.0 - mu);      // (edge0 < edge1: reversed edges are undefined in GLSL ES)
+  float limb = 0.55 + 0.45 * (1.0 - smoothstep(0.0, r2, 1.0 - mu));
   col += uSunColor * disc * limb * uDiscI * (1.0 - cloudAlpha * mix(0.92, 0.6, uMadness));
 
   // thin fog-matched band so distant terrain dissolves into the sky, then ground bounce below
   vec3 fogBand = uFog + glow * 0.55;
   col = mix(col, fogBand, exp(-hc * 42.0) * 0.85);
-  col = mix(col, uGround + glow * 0.12, smoothstep(0.0, -0.22, h));
+  col = mix(col, uGround + glow * 0.12, 1.0 - smoothstep(-0.22, 0.0, h));
   col += vec3(0.5, 0.56, 0.75) * uFlash * 0.12;
 
   gl_FragColor = vec4(col, 1.0);
@@ -149,6 +149,9 @@ function applyShadowQuality(game) {
     // a texel is ~3.4 cm at 2048 and twice that at 1024: scale the offsets with it
     sun.shadow.bias = -0.00035;
     sun.shadow.normalBias = (SHADOW_WIDTH / size) * 1.6;
+  } else if (sun.shadow.map) {
+    // shadows switched off (tier 0 / governor downgrade): give the depth map's memory back
+    sun.shadow.map.dispose(); sun.shadow.map = null;
   }
 }
 

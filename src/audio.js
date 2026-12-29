@@ -13,18 +13,18 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 let game = null, ctx = null, unlocked = false, failed = false, warned = false;
 let master, comp, trim, sfxBus, musicBus, ambBus, reverbIn;
-let whiteBuf, brownBuf;
+let whiteBuf, brownBuf, silentBuf = null;
 let muted = false, musicVol = 1, sfxVol = 1;
 const voices = [];                 // live SFX voices: { out, pan, wet, end }
 const lastPlayed = new Map();      // de-dupe: key -> performance.now()
 const pluckCache = new Map();      // midi -> AudioBuffer (Karplus-Strong)
-let hoofSide = 1;
+let hoofSide = 1, retryT = 0;
 
 // beds
 const beds = { wind: null, windLp: null, crickets: null, drone: null, sub: null, breath: null, t: 0, lark: 6 };
 // music
-const L = { guitar: null, strum: null, perc: null, strings: null, brass: null };
-const music = { next: 0, step: 0, bar: 0, intensity: 0, scheduled: 0, mode: 'title', prewarm: 0 };
+const L = { guitar: null, strum: null, perc: null, strings: null, brass: null, cue: null };
+const music = { next: 0, step: 0, bar: 0, intensity: 0, scheduled: 0, pending: 0, mode: 'title', prewarm: 0, cue: false, entry: false };
 
 // Andalusian cadence Am – G – F – E (E Phrygian dominant). bass + four chord tones (MIDI).
 const CHORDS = [
@@ -38,7 +38,15 @@ const ARP = [9, -1, 0, 1, 2, 1, 8, -1, 1, 2, 3, 2];
 const ACCENT = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0];       // flamenco 12-count accents (12,3,6,8,10)
 const RUN = [69, 68, 65, 64];                               // A G# F E — the Phrygian fall onto E
 const LAMENT = [69, 67, 65, 64];
-const ALL_NOTES = [40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 56, 57, 59, 60, 62, 64, 65, 67, 68, 69, 76, 77, 79, 80, 81];
+// The ride theme: a falling sequence over the cadence (one phrase per chord, 12 eighths each; -1 = rest).
+const MELODY = [
+  [76, -1, -1, 72, -1, 76, 81, -1, -1, 79, -1, 76],
+  [74, -1, -1, 71, -1, 74, 79, -1, -1, 77, -1, 74],
+  [72, -1, -1, 69, -1, 72, 77, -1, -1, 76, -1, 72],
+  [71, -1, -1, 68, -1, 71, 76, -1, -1, -1, -1, -1],
+];
+// strum/cue notes first so the run-start flourish never waits on a render
+const ALL_NOTES = [40, 47, 52, 56, 59, 64, 45, 57, 60, 69, 76, 72, 81, 79, 74, 71, 77, 41, 43, 48, 50, 53, 55, 62, 65, 67, 68, 80];
 
 function warnOnce(err) {
   if (warned) return;
@@ -51,11 +59,18 @@ function makeNoise(seconds, brown) {
   const n = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(1, n, ctx.sampleRate);
   const d = buf.getChannelData(0);
-  let last = 0;
+  if (!brown) { for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; return buf; }
+  // brown noise is looped by the beds: render n + F samples and fold the tail into the head so the loop
+  // point is continuous (no thump every pass), then remove the DC offset.
+  const F = Math.min(4096, n >> 2), x = new Float32Array(n + F);
+  let last = 0, mean = 0;
+  for (let i = 0; i < n + F; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; x[i] = last * 3.5; }
   for (let i = 0; i < n; i++) {
-    const w = Math.random() * 2 - 1;
-    if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w;
+    if (i < F) { const a = i / F; d[i] = x[i] * a + x[n + i] * (1 - a); } else d[i] = x[i];
+    mean += d[i];
   }
+  mean /= n;
+  for (let i = 0; i < n; i++) d[i] -= mean;
   return buf;
 }
 
@@ -121,10 +136,20 @@ function pluckBuffer(midi) {
 // ------------------------------------------------------------------ synthesis helpers
 /** 0 -> peak (linear attack) -> optional hold -> exponential fall to silence at t + dur. */
 function shape(param, t, peak, attack, dur, hold = 0) {
+  if (attack < 0.003) attack = 0.003;                // never faster than 3 ms: no clicks on phone speakers
   param.setValueAtTime(0.0001, t);
   param.linearRampToValueAtTime(peak, t + attack);
   if (hold > 0) param.setValueAtTime(peak, t + attack + hold);
   param.exponentialRampToValueAtTime(0.0001, t + Math.max(dur, attack + hold + 0.01));
+}
+
+/** Shared 'ended' handler: unhook the finished source's tail node so the graph never accumulates dead nodes
+ *  (older iOS Safari does not collect them promptly). No closure per note. */
+function cut(e) {
+  const s = e.target, n = s._tail;
+  if (s._m) { s._m = 0; music.pending--; }
+  if (n) { s._tail = null; try { n.disconnect(); } catch (err) { /* already gone */ } }
+  s.onended = null;
 }
 
 function tone(out, type, f0, f1, t, dur, peak, attack = 0.004, glide = 0) {
@@ -134,6 +159,7 @@ function tone(out, type, f0, f1, t, dur, peak, attack = 0.004, glide = 0) {
   if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + (glide || dur));
   shape(g.gain, t, peak, attack, dur);
   o.connect(g); g.connect(out);
+  o._tail = g; o.onended = cut;
   o.start(t); o.stop(t + dur + 0.05);
   return o;
 }
@@ -146,6 +172,7 @@ function noise(out, buf, t, dur, peak, type, f0, f1, q = 0.7, attack = 0.003) {
   if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(10, f1), t + dur);
   shape(g.gain, t, peak, attack, dur);
   s.connect(f); f.connect(g); g.connect(out);
+  s._tail = g; s.onended = cut;
   s.start(t, Math.random() * (buf.duration - 0.1)); s.stop(t + dur + 0.05);
 }
 
@@ -175,6 +202,7 @@ function formant(out, t, dur, o) {
       lfo.connect(lg); lg.connect(osc.frequency);
       lfo.start(t); lfo.stop(t + dur + 0.05);
     }
+    if (i === 0) { osc._tail = env; osc.onended = cut; }
     osc.connect(mix); osc.start(t); osc.stop(t + dur + 0.05);
   }
   if (o.growl) {                                   // amplitude roughness
@@ -212,6 +240,7 @@ function brass(out, t, f, dur, peak, attack = 0.06) {
   for (let i = 0; i < 2; i++) {
     const o = ctx.createOscillator();
     o.type = 'sawtooth'; o.frequency.value = f * (i ? 1.006 : 0.996);
+    if (i === 0) { o._tail = g; o.onended = cut; }
     o.connect(lp); o.start(t); o.stop(t + dur + 0.05);
   }
   lp.connect(g); g.connect(out);
@@ -227,11 +256,13 @@ function timpani(out, t, f, peak) {
 // fn(out, t, pitch) builds a short-lived graph into `out` and returns its duration (s).
 // gain: level into the sfx bus · wet: reverb send · ref: distance (m) at which a positioned sound is half as loud.
 const SFX = {
-  hoof: { gain: 0.5, wet: 0.05, ref: 9, fn(out, t, p) {
+  // Phone speakers roll off below ~200 Hz, so every "heavy" sound carries a mid-band body as well as its sub.
+  hoof: { gain: 0.36, wet: 0.06, ref: 9, fn(out, t, p) {
     const v = rnd(0.9, 1.1);
-    tone(out, 'sine', 84 * p * v, 44 * p, t, 0.17, 0.9, 0.003, 0.06);
-    noise(out, brownBuf, t, 0.11, 0.6, 'lowpass', 320, 110);
-    noise(out, whiteBuf, t, 0.045, 0.22, 'bandpass', 1900 * p * v, 900, 1.2);
+    tone(out, 'sine', 84 * p * v, 44 * p, t, 0.17, 0.9, 0.003, 0.06);                  // weight (headphones)
+    tone(out, 'triangle', 330 * p * v, 170 * p, t, 0.07, 0.42, 0.003, 0.04);            // hollow clop (phone)
+    noise(out, brownBuf, t, 0.11, 0.55, 'lowpass', 320, 110);
+    noise(out, whiteBuf, t, 0.05, 0.2, 'bandpass', 1500 * p * v, 800, 1.4);            // dirt scuff
     return 0.2;
   } },
   lanceHit: { gain: 0.8, wet: 0.25, ref: 30, pri: 1, fn(out, t, p) {
@@ -262,7 +293,9 @@ const SFX = {
   } },
   giantStep: { gain: 0.8, wet: 0.3, ref: 50, fn(out, t, p) {
     tone(out, 'sine', 72 * p, 27, t, 0.75, 1.0, 0.005, 0.22);
+    tone(out, 'triangle', 190 * p, 62, t, 0.3, 0.5, 0.004, 0.14);                       // body knock
     noise(out, brownBuf, t, 1.3, 0.7, 'lowpass', 240, 55, 0.7, 0.01);
+    noise(out, whiteBuf, t, 0.22, 0.3, 'bandpass', 700, 240, 0.8, 0.004);               // earth crunch
     noise(out, whiteBuf, t, 0.08, 0.15, 'lowpass', 1200, 300);
     return 1.35;
   } },
@@ -273,6 +306,8 @@ const SFX = {
   } },
   giantSlam: { gain: 0.85, wet: 0.4, ref: 60, pri: 1, fn(out, t) {
     tone(out, 'sine', 95, 23, t, 1.1, 1.0, 0.004, 0.3);
+    tone(out, 'triangle', 240, 58, t, 0.42, 0.6, 0.004, 0.2);                           // mid crack of the impact
+    noise(out, whiteBuf, t, 0.5, 0.4, 'bandpass', 900, 220, 0.7, 0.004);                // rolling rubble
     noise(out, whiteBuf, t, 0.14, 0.6, 'lowpass', 3200, 380);
     noise(out, brownBuf, t, 1.9, 0.8, 'lowpass', 420, 60, 0.7, 0.01);
     for (let i = 0; i < 7; i++) noise(out, whiteBuf, t + rnd(0.25, 1.3), 0.04, 0.12, 'bandpass', rnd(900, 3000), 700, 2, 0.001);
@@ -286,6 +321,8 @@ const SFX = {
       tone(out, 'triangle', rnd(160, 260), 70, ti, 0.14, 0.3);
     }
     tone(out, 'sine', 64, 21, t + 2.2, 1.6, 1.0, 0.006, 0.4);   // the body lands
+    tone(out, 'triangle', 210, 55, t + 2.2, 0.5, 0.6, 0.005, 0.25);
+    noise(out, whiteBuf, t + 2.2, 0.7, 0.45, 'bandpass', 800, 200, 0.7, 0.005);
     noise(out, brownBuf, t + 2.2, 1.7, 0.8, 'lowpass', 500, 60, 0.7, 0.01);
     for (let i = 0; i < 22; i++) {                         // debris rain
       const f = rnd(700, 3800);
@@ -359,7 +396,7 @@ const SFX = {
   chapter: { gain: 0.8, wet: 0.6, ref: 100, pri: 1, fn(out, t) {
     tone(out, 'sine', 98, 54, t, 0.7, 1.0, 0.004, 0.1);
     noise(out, brownBuf, t, 0.35, 0.7, 'lowpass', 600, 150);
-    partials(out, t + 0.55, 392, BELL, 3.6, 0.12, 0.006);
+    partials(out, t + 0.55, 493.88, BELL, 3.6, 0.12, 0.006);   // B: fifth of E, third of G — sits in the cadence
     return 4.2;
   } },
   death: { gain: 0.8, wet: 0.6, ref: 100, pri: 1, fn(out, t) {
@@ -481,7 +518,20 @@ function buildGraph() {
   comp.attack.value = 0.003; comp.release.value = 0.25;
   trim.gain.value = 0.62;
   master.gain.value = muted ? 0 : 0.9;
-  master.connect(comp); comp.connect(trim); trim.connect(ctx.destination);
+  master.connect(comp); comp.connect(trim);
+  // Final safety: a soft-knee clipper (linear below 0.7, tanh shoulder, ceiling 0.93) so a transient that
+  // beats the compressor's attack saturates smoothly instead of hard-clipping the phone's DAC.
+  let last = trim;
+  if (ctx.createWaveShaper) {
+    const clip = ctx.createWaveShaper(), N = 1025, curve = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const x = (i / (N - 1)) * 2 - 1, a = Math.abs(x);
+      curve[i] = (x < 0 ? -1 : 1) * (a < 0.7 ? a : 0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3));
+    }
+    clip.curve = curve;
+    trim.connect(clip); last = clip;
+  }
+  last.connect(ctx.destination);
 
   sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9 * sfxVol; sfxBus.connect(master);
   ambBus = ctx.createGain(); ambBus.gain.value = 0.9 * sfxVol; ambBus.connect(master);
@@ -538,7 +588,7 @@ function buildGraph() {
   loopSource(whiteBuf, bbp, 0.8); bbp.connect(bpulse); bpulse.connect(beds.breath);
 
   // --- music layers
-  for (const k in L) { L[k] = ctx.createGain(); L[k].gain.value = 0; L[k].connect(musicBus); }
+  for (const k in L) { L[k] = ctx.createGain(); L[k].gain.value = k === 'cue' ? 1.25 : 0; L[k].connect(musicBus); }
 }
 
 function resume() {
@@ -555,17 +605,20 @@ function unlock() {
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { failed = true; warnOnce('AudioContext unavailable'); return; }
+      // iPhone: Web Audio obeys the ringer switch unless the session is 'playback' (Safari 16.4+/17)
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* optional API */ }
       ctx = new AC({ latencyHint: 'interactive' });
       buildGraph();
       ctx.addEventListener('statechange', () => { if (ctx.state === 'interrupted' || ctx.state === 'suspended') resume(); });
     }
+    const wasRunning = ctx.state === 'running';
     resume();
-    if (!unlocked) {                                 // iOS: a buffer must start inside the gesture
-      const s = ctx.createBufferSource();
-      s.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    if (!unlocked || !wasRunning) {                  // iOS: a buffer must start inside the gesture. pointerdown
+      const s = ctx.createBufferSource();            // does not count there, so repeat on touchend / click
+      if (!silentBuf) silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate);   // until the context reports running.
+      s.buffer = silentBuf;
       s.connect(ctx.destination); s.start(0);
-      unlocked = true;
-      music.next = 0;
+      if (!unlocked) { unlocked = true; music.next = 0; }
     }
   } catch (err) { failed = true; ctx = null; unlocked = false; warnOnce(err); }
 }
@@ -592,12 +645,25 @@ function pluck(t, midi, vel, dest) {
   s.buffer = pluckBuffer(midi);
   g.gain.value = vel;
   s.connect(g); g.connect(dest);
+  s._tail = g; s._m = 1; s.onended = cut;
   s.start(t);
-  music.scheduled++;
+  music.scheduled++; music.pending++;
 }
-function strum(t, notes, vel, up) {
+function strum(t, notes, vel, up, dest = L.strum, spread = 0.011) {
   const n = notes.length;
-  for (let i = 0; i < n; i++) pluck(t + i * 0.011, notes[up ? n - 1 - i : i], vel * rnd(0.75, 1), L.strum);
+  for (let i = 0; i < n; i++) pluck(t + i * spread, notes[up ? n - 1 - i : i], vel * rnd(0.75, 1), dest);
+}
+/** Run-start flourish: a rasgueado triplet on E, the big chord with a horn fifth and a drum — then the
+ *  ride theme enters on A minor one beat later. Fired from update() once the context is really running. */
+function runCue(now) {
+  const t = now + 0.06, E = CHORDS[3].strum;
+  strum(t, E, 0.32, false, L.cue); strum(t + 0.13, E, 0.42, true, L.cue); strum(t + 0.26, E, 0.52, false, L.cue);
+  strum(t + 0.5, E, 0.8, false, L.cue, 0.02);
+  timpani(L.cue, t + 0.5, 82.41, 0.75);
+  brass(L.cue, t + 0.5, mtof(52), 1.5, 0.15, 0.09);
+  brass(L.cue, t + 0.5, mtof(59), 1.5, 0.12, 0.09);
+  brass(L.cue, t + 0.74, mtof(64), 1.25, 0.11, 0.09);
+  music.next = t + 1.08; music.step = 0; music.bar = 0; music.entry = true;
 }
 function palma(t, vel) {
   noise(L.perc, whiteBuf, t, 0.04, vel, 'bandpass', 2100, 1500, 2.2, 0.001);
@@ -607,14 +673,15 @@ function cajon(t, vel) {
   tone(L.perc, 'sine', 118, 56, t, 0.2, vel, 0.003, 0.07);
   noise(L.perc, brownBuf, t, 0.09, vel * 0.5, 'lowpass', 700, 200);
 }
-function stringPulse(t, midi, dur, vel) {
+function stringPulse(t, midi, dur, vel, attack = 0.025, cutoff = 950) {
   const lp = ctx.createBiquadFilter(), g = ctx.createGain();
-  lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.8;
-  shape(g.gain, t, vel, 0.025, dur);
+  lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = 0.8;
+  shape(g.gain, t, vel, attack, dur, attack > 0.2 ? dur * 0.45 : 0);
   const f = mtof(midi);
   for (let i = 0; i < 2; i++) {
     const o = ctx.createOscillator();
     o.type = 'sawtooth'; o.frequency.value = f * (i ? 1.007 : 0.995);
+    if (i === 0) { o._tail = g; o.onended = cut; }
     o.connect(lp); o.start(t); o.stop(t + dur + 0.05);
   }
   lp.connect(g); g.connect(L.strings);
@@ -633,11 +700,21 @@ function scheduleStep(step, bar, t, stepDur) {
   // --- arpeggio guitar (always)
   const a = ARP[step];
   const fall = (bar & 3) === 3 && step >= 8;          // E bar ends with the Phrygian run
-  if (fall) pluck(t, RUN[step - 8] + (I > 0.5 ? 12 : 0), 0.62, L.guitar);
+  const theme = mode === 'title' || I < 0.3;          // the calm ride / title theme sings over the arpeggio
+  if (fall) pluck(t, RUN[step - 8] + (I > 0.5 || theme ? 12 : 0), 0.62, L.guitar);
   else if (a === 9) pluck(t, ch.bass, 0.85, L.guitar);
   else if (a === 8) pluck(t, ch.bass + 7, 0.6, L.guitar);
   else if (a >= 0 && !(calm && Math.random() < 0.3)) pluck(t, ch.tones[a], rnd(0.4, 0.55), L.guitar);
-  if (mode === 'title' && step === 0 && (bar & 1) === 0) pluck(t + 0.02, ch.tones[3] + 12, 0.3, L.guitar);
+  if (theme) {
+    const m = MELODY[bar & 3][step];
+    // full phrase on the first pass, only its long notes on the answer (bars 4-7), and so on
+    if (m > 0 && ((bar & 4) === 0 || step === 0 || step === 6)) pluck(t + 0.012, m, mode === 'title' ? 0.62 : 0.56, L.guitar);
+    if (step === 0) {                                  // soft sustained string pad: root + fifth, slow bow
+      stringPulse(t, ch.bass + 12, stepDur * 12.5, 0.34, stepDur * 3, 700);
+      stringPulse(t, ch.bass + 19, stepDur * 12.5, 0.22, stepDur * 4, 700);
+    }
+  }
+  if (music.entry && step === 0) { music.entry = false; strum(t, ch.strum, 0.6, false, L.cue, 0.018); cajon(t, 0.5); }
 
   const acc = ACCENT[step];
   if (I > 0.28) {                                     // rasgueado on the compás accents
@@ -658,6 +735,16 @@ function scheduleStep(step, bar, t, stepDur) {
       for (let i = 0; i < bn.length; i++) brass(L.brass, t, mtof(bn[i]), stepDur * 11, 0.16, stepDur * 4);
     }
   }
+}
+
+/** setTargetAtTime only when the target really moved: keeps every AudioParam timeline short (WebKit walks the
+ *  whole event list each render quantum, so per-frame automation calls slowly cost more and more). */
+const _aim = new Float32Array(16).fill(-1);
+function aim(i, param, v, now, tc) {
+  const d = v - _aim[i];
+  if ((d < 0 ? -d : d) <= 0.012 * (v < 0.02 ? 0.02 : v)) return;
+  _aim[i] = v;
+  param.setTargetAtTime(v, now, tc);
 }
 
 function updateMusic(now, rawDt) {
@@ -684,11 +771,13 @@ function updateMusic(now, rawDt) {
 
   // layer crossfades (~2 s: time constant 0.6 s)
   const dead = music.mode === 'dead';
-  L.guitar.gain.setTargetAtTime(dead ? 0.9 : 1 - 0.25 * I, now, 0.6);
-  L.strum.gain.setTargetAtTime(dead ? 0 : smoothstep(0.28, 0.5, I), now, 0.6);
-  L.perc.gain.setTargetAtTime(dead ? 0 : smoothstep(0.22, 0.45, I) * 0.9, now, 0.6);
-  L.strings.gain.setTargetAtTime(dead ? 0 : smoothstep(0.42, 0.7, I) * 0.5, now, 0.6);
-  L.brass.gain.setTargetAtTime(dead ? 0 : smoothstep(0.58, 0.8, I) * 0.8, now, 0.6);
+  const pad = music.mode === 'title' ? 0.5 : 0.45 * (1 - smoothstep(0.25, 0.4, I));
+  aim(0, L.guitar.gain, dead ? 0.9 : 1 - 0.25 * I, now, 0.6);
+  aim(1, L.strum.gain, dead ? 0 : smoothstep(0.28, 0.5, I), now, 0.6);
+  aim(2, L.perc.gain, dead ? 0 : smoothstep(0.22, 0.45, I) * 0.9, now, 0.6);
+  aim(3, L.strings.gain, dead ? 0 : Math.max(pad, smoothstep(0.42, 0.7, I) * 0.5), now, 0.6);
+  aim(4, L.brass.gain, dead ? 0 : smoothstep(0.58, 0.8, I) * 0.8, now, 0.6);
+  if (music.cue) { music.cue = false; if (music.mode === 'play') runCue(now); }
 
   // look-ahead scheduler. After a stall or pause, restart just ahead of "now" instead of bursting.
   const bpm = dead ? 60 : music.mode === 'title' ? 88 : 104 + 28 * I;
@@ -710,13 +799,13 @@ function updateBeds(now) {
   const sp = clamp01(p.speed / p.sprintSpeed);
   const mad = clamp01(w.madness);
   const amb = Math.hypot(w.wind.x, w.wind.y);
-  beds.wind.gain.setTargetAtTime(0.035 + amb * 0.03 + sp * sp * 0.26 + mad * 0.06, now, 0.25);
-  beds.windLp.frequency.setTargetAtTime(300 + sp * sp * 2300 + mad * 400, now, 0.25);
-  beds.crickets.gain.setTargetAtTime(live ? 0.055 * (1 - mad) * (1 - mad) * (1 - sp * 0.5) : 0, now, 0.5);
-  beds.drone.gain.setTargetAtTime(st === 'dead' ? 0.05 : mad * 0.16, now, 0.6);
-  beds.sub.gain.setTargetAtTime(mad * 0.3, now, 0.6);
+  aim(5, beds.wind.gain, 0.035 + amb * 0.03 + sp * sp * 0.26 + mad * 0.06, now, 0.25);
+  aim(6, beds.windLp.frequency, 300 + sp * sp * 2300 + mad * 400, now, 0.25);
+  aim(7, beds.crickets.gain, live ? 0.055 * (1 - mad) * (1 - mad) * (1 - sp * 0.5) : 0, now, 0.5);
+  aim(8, beds.drone.gain, st === 'dead' ? 0.05 : mad * 0.16, now, 0.6);
+  aim(9, beds.sub.gain, mad * 0.3, now, 0.6);
   const sprint = st === 'playing' ? smoothstep(p.maxSpeed, p.sprintSpeed, p.speed) : 0;
-  beds.breath.gain.setTargetAtTime(sprint * 0.07, now, 0.3);
+  aim(10, beds.breath.gain, sprint * 0.07, now, 0.3);
 }
 
 // ------------------------------------------------------------------ module
@@ -742,8 +831,21 @@ export default {
     game.debug.audioInfo = () => ({
       state: ctx ? ctx.state : failed ? 'unavailable' : 'locked',
       voices: voices.length, intensity: music.intensity, scheduled: music.scheduled,
-      muted, unlocked, mode: music.mode, plucks: pluckCache.size,
+      pending: music.pending, muted, unlocked, mode: music.mode, plucks: pluckCache.size,
+      sampleRate: ctx ? ctx.sampleRate : 0, now: ctx ? ctx.currentTime : 0, next: music.next,
     });
+
+    // Test hook (analyser is created lazily, so it costs nothing in normal play): pre-clipper output peak.
+    let an = null, anBuf = null;
+    game.debug.audioPeak = () => {
+      if (!ctx || !trim || !ctx.createAnalyser) return 0;
+      if (!an) { an = ctx.createAnalyser(); an.fftSize = 2048; anBuf = new Float32Array(2048); trim.connect(an); }
+      if (!an.getFloatTimeDomainData) return 0;
+      an.getFloatTimeDomainData(anBuf);
+      let m = 0;
+      for (let i = 0; i < anBuf.length; i++) { const v = anBuf[i] < 0 ? -anBuf[i] : anBuf[i]; if (v > m) m = v; }
+      return m;
+    };
 
     // Safety net: any first gesture unlocks audio even if no other module calls unlock().
     const gesture = () => { if (!unlocked) unlock(); else resume(); };
@@ -762,7 +864,8 @@ export default {
     });
     on('run:start', () => {
       music.intensity = 0; music.step = 0; music.bar = 0; music.next = 0;
-      beds.lark = 5;
+      music.cue = true;                               // flourish fires from update() once the context runs
+      beds.lark = 9;
       resume();
     });
     on('footfall', (e) => {
@@ -800,7 +903,11 @@ export default {
   update(dt, g) {
     if (!ctx || !unlocked || failed) return;
     try {
-      if (ctx.state !== 'running') return;
+      if (ctx.state !== 'running') {                  // iOS 'interrupted' (call, Siri, tab switch) or a resume that
+        retryT -= g.rawDt;                            // has not landed yet: nudge it about once a second
+        if (retryT <= 0) { retryT = 1; resume(); }
+        return;
+      }
       const now = ctx.currentTime;
       reapVoices(now);
       // pre-render one pluck buffer per frame after unlock so no note ever renders mid-phrase

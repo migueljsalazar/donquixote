@@ -97,8 +97,8 @@ function ensureMaterials() {
   if (MAT) return MAT;
   const std = (o) => new THREE.MeshStandardMaterial(Object.assign({ vertexColors: true }, o));
   MAT = {
-    rust: std({ metalness: 0.55, roughness: 0.62, side: THREE.DoubleSide }),
-    bright: std({ metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }),
+    rust: std({ metalness: 0.42, roughness: 0.45, side: THREE.DoubleSide }),   // no env map in the scene: keep diffuse response, sharper sun glint
+    bright: std({ metalness: 0.52, roughness: 0.24, side: THREE.DoubleSide }),
     cloth: std({ metalness: 0, roughness: 0.92 }),
     clothDS: std({ metalness: 0, roughness: 0.95, side: THREE.DoubleSide }),
     moon: null,
@@ -521,6 +521,9 @@ function createKnight(opts = {}, game = null) {
   };
   const root = inst.group;
   root.name = 'knight:' + kind;
+  // Quixote is a tall, gaunt man: helmet top ~2.6 m when mounted on Rocinante (seat 1.55 m)
+  const SC = kind === 'quixote' ? 1.13 : kind === 'whiteMoon' ? 1.08 : 1;
+  root.scale.setScalar(SC);
 
   // --- skeleton
   const torso = inst.torso = G(); torso.position.set(0, 0.02, 0); root.add(torso);
@@ -545,10 +548,14 @@ function createKnight(opts = {}, game = null) {
   head.add(buildHead(K, kind, mats));
   for (const [a, s] of [[armL, 1], [armR, -1]]) { a.up.add(buildUpperArm(K, kind, s, mats)); a.lo.add(buildForearm(K, kind, s, mats)); }
   for (const [l, s] of [[legL, 1], [legR, -1]]) { l.up.add(buildThigh(K, kind, s, mats)); l.lo.add(buildShin(K, kind, s, mats)); l.end.add(buildFoot(K, kind, s, mats)); }
+  // legs hang against the horse's barrel, so their shadow falls inside the horse's own: skip them in the
+  // shadow pass (6 multi-material meshes = 12 draw calls per rider, three riders on a phone)
+  for (const l of [legL, legR]) l.up.traverse((o) => { if (o.isMesh) o.castShadow = false; });
 
   const shield = inst.shieldGroup = G(); chest.add(shield);
   buildShield(K, kind, mats, shield);
   const lance = inst.lance = G(); root.add(lance);
+  lance.scale.setScalar(1 / SC);          // the lance keeps its true 3.6 m length whatever the rider's build
   buildLance(K, kind, mats, inst);
   lance.add(inst.lanceBase, inst.lanceTip);
   inst.lanceTip.position.set(0, 0, K.lanceR ? TIP_Z : 0.3);
@@ -559,7 +566,7 @@ function createKnight(opts = {}, game = null) {
   // lance (ROOT space): upright with the butt by the right stirrup -> levelled under the right armpit
   const g0 = new THREE.Vector3(-0.45, 0.2, 0.07), g1 = new THREE.Vector3(-0.27, 0.25, 0.36);
   const q0 = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, new THREE.Vector3(-0.05, 1, -0.11).normalize());
-  const tipGoal = new THREE.Vector3(-0.07, 0.22, 3.2);                        // ~3.2 m ahead, ~0.2 m above the seat
+  const tipGoal = new THREE.Vector3(-0.2, 0.04, 3.0); // shaft runs parallel, right of the horse's neck/head                        // ~3.2 m ahead, ~0.2 m above the seat
   const q1 = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, tipGoal.sub(g1).normalize());
   if (kind === 'sancho') { g0.set(-0.13, 0.17, 0.27); g1.copy(g0); q0.identity(); q1.identity(); }
   // shield (CHEST space): hanging at the left side -> raised across torso and face
@@ -567,21 +574,24 @@ function createKnight(opts = {}, game = null) {
   const sq0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.06, Math.PI / 2 - 0.3, 0.1, 'YXZ'));
   const sq1 = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, 0.16, 0.08, 'YXZ'));
   if (kind === 'sancho') { s0.set(0.15, -0.1, 0.27); s1.set(0.06, 0.24, 0.3); sq0.identity(); sq1.identity(); }
-  const footL = new THREE.Vector3(0.36, K.footY, 0.17), footR = new THREE.Vector3(-0.36, K.footY, 0.17);
+  const footL = new THREE.Vector3(0.36 / SC, K.footY, 0.17), footR = new THREE.Vector3(-0.36 / SC, K.footY, 0.17);
 
   inst.update = (dt, st) => {
     try {
       st = st || DEFAULT_STATE;
+      // input smoothing may take one big "settle" step (player.js snaps a reset with dt = 1; exp damping is
+      // stable for any dt) — otherwise a retry starts with the rider still slumped dead / lance still couched
+      const sdt = clamp(dt || 0, 0, 2);
       dt = clamp(dt || 0, 0, 0.05);
       inst.t += dt;
       const t = inst.t;
       // smooth the inputs a touch so abrupt gameplay flags still read as weighted motion
-      const couch = inst.couch = damp(inst.couch, clamp01(st.couch || 0), 14, dt);
-      const sh = inst.shield = damp(inst.shield, clamp01(st.shield || 0), 14, dt);
-      const speed = inst.speed = damp(inst.speed, Math.abs(st.speed || 0), 6, dt);
-      const turn = inst.turn = damp(inst.turn, clamp(st.turn || 0, -1, 1), 7, dt);
-      const recoil = inst.recoil = damp(inst.recoil, clamp01(st.recoil || 0), 22, dt);
-      const dead = inst.dead = damp(inst.dead, st.dead ? 1 : 0, 3.5, dt);
+      const couch = inst.couch = damp(inst.couch, clamp01(st.couch || 0), 14, sdt);
+      const sh = inst.shield = damp(inst.shield, clamp01(st.shield || 0), 14, sdt);
+      const speed = inst.speed = damp(inst.speed, Math.abs(st.speed || 0), 6, sdt);
+      const turn = inst.turn = damp(inst.turn, clamp(st.turn || 0, -1, 1), 7, sdt);
+      const recoil = inst.recoil = damp(inst.recoil, clamp01(st.recoil || 0), 22, sdt);
+      const dead = inst.dead = damp(inst.dead, st.dead ? 1 : 0, 3.5, sdt);
       const c = couch * couch * (3 - 2 * couch);
       const sp = clamp01(speed / 15);
       inst.phase += dt * (1.1 + speed * 0.42) * TAU * (speed > 0.3 ? 1 : 0.12);

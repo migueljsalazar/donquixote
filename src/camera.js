@@ -16,8 +16,8 @@ const DEG = Math.PI / 180;
 const MIN_GROUND = 0.7;                 // camera never closer than this to the terrain
 
 // ---- chase rig tuning (metres / degrees)
-const BOOM = 7.5, HEIGHT = 3.1, LOOK_AHEAD = 9, LOOK_UP = 1.9;
-const CHARGE_BOOM = 5.2, CHARGE_HEIGHT = 2.4, CHARGE_SIDE = 1.1;
+const BOOM = 6.8, HEIGHT = 3.0, LOOK_AHEAD = 9, LOOK_UP = 1.9;
+const CHARGE_BOOM = 4.5, CHARGE_HEIGHT = 2.45, CHARGE_SIDE = 1.1;
 const GIANT_RANGE = 140, GIANT_BOOM = 12, GIANT_HEIGHT = 1.9;
 const FOV_REST = 58, FOV_GALLOP = 66, FOV_SPRINT = 74;
 const PORTRAIT_SCALE = 1.35, PORTRAIT_AHEAD = 14, MIN_HFOV = 46, MAX_VFOV = 95;
@@ -55,7 +55,10 @@ function addShake(amount, seconds) {
   // a longer requested duration slows the decay; overlapping requests keep the slowest decay
   const rate = clamp(1.4 * 0.5 / Math.max(0.05, +seconds || 0.5), 0.3, 4);
   shake.rate = shake.trauma > 0.02 ? Math.min(shake.rate, rate) : rate;
-  shake.trauma = Math.min(1, shake.trauma + amount);
+  // sub-additive: gameplay modules call fx.shake directly AND the camera reacts to the same events, so
+  // plain addition pinned trauma at 1 for a whole giant fight. The bigger request wins, the smaller adds 35%.
+  const hi = Math.max(shake.trauma, amount), lo = Math.min(shake.trauma, amount);
+  shake.trauma = Math.min(1, hi + lo * 0.35);
 }
 function distToPlayer(pos) {
   const p = gameRef.player.pos;
@@ -136,7 +139,7 @@ function solveChase(game, dt) {
   const rx = -fz, rz = fx;                                  // rider's right (model faces +Z, right = -X)
   const hx = Math.sin(p.yaw), hz = Math.cos(p.yaw);         // true heading
   // lead the damped follow so position lag (speed / lambda) only stretches the boom a little
-  const lead = speed * 0.09;
+  const lead = speed * 0.125;
   const bob = Math.sin((p.gaitPhase || 0) * TAU) * 0.03 * gallop;
   let wx = 0, wz = 0, wy = S.anchorY + height + bob, ground = 0;
   for (let i = 0; i < 4; i++) {
@@ -180,7 +183,9 @@ function solveChase(game, dt) {
 
   // --- FOV: speed opens the lens; standing under a giant opens it a little more
   const under = giant ? 1 - smoothstep(10, 25, S.giantDist) : 0;
-  const fovT = FOV_REST + (FOV_GALLOP - FOV_REST) * gallop + (FOV_SPRINT - FOV_GALLOP) * sprint + under * 4;
+  // mid-range colossus: the boom is long, so tighten the lens — compression makes the giant loom over the rider
+  const loom = giant ? S.giantW * smoothstep(22, 48, S.giantDist) * (1 - 0.5 * sprint) : 0;
+  const fovT = FOV_REST + (FOV_GALLOP - FOV_REST) * gallop + (FOV_SPRINT - FOV_GALLOP) * sprint + under * 4 - loom * 11;
   S.fov = damp(S.fov, fovT, 3, dt);
 
   // --- keep the rider inside the frame while the look target climbs the giant
@@ -296,6 +301,7 @@ function updateCine(game, dt) {
     else cine.w = envelope(cine.t, cine.dur, cine.kind === 'kill' ? 0.3 : 0.4, 0.6) * (cine.kind === 'kill' ? 0.92 : 1);
     if (cine.t >= cine.dur || (cine.skipping && cine.w < 0.004)) {
       cine.timed = false; cine.intro = false; cine.skipping = false; cine.w = 0; cine.focus = null;
+      cine.kind = 'none';   // so the next death / victory re-seeds its orbit (kind would still equal the state)
     }
   } else {
     cine.w = damp(cine.w, 0, 4, dt);
@@ -384,6 +390,9 @@ export default {
     }
     const floor = game.world.heightAt(_pos.x, _pos.z) + MIN_GROUND;
     if (_pos.y < floor) _pos.y = floor;
+    // a NaN from any module (player / enemy / lance position) must never reach the camera: the smoothed
+    // state would stay poisoned and the screen black. Hold the last good shot and re-seed the rig instead.
+    if (!Number.isFinite(_pos.x + _pos.y + _pos.z + _look.x + _look.y + _look.z + fov)) { S.snap = true; return; }
 
     // ---- shake + FOV punch (semi-implicit spring, under-damped so it overshoots once on the way back)
     shake.t += dt;
@@ -410,6 +419,7 @@ export default {
     cam.rotateX(noise2(st * 0.43, 3.7) * calm + Math.sin(st * 1.3) * 0.0012 + noise2(st * 15, 71.9) * amp);
     cam.rotateY(noise2(st * 0.37, 9.2) * calm + noise2(st * 14, 53.3) * amp);
     cam.rotateZ(noise2(st * 0.29, 15.5) * calm * 0.6 + noise2(st * 16, 97.1) * amp);
+    cam.updateMatrixWorld();   // hud markers / audio pan (updated after this module) project with THIS frame's matrices
 
     const aspect = game.view.aspect || cam.aspect || 1;
     const vfov = clamp(verticalFov(fov, aspect) + shake.punch, 20, MAX_VFOV);
