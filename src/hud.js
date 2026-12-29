@@ -101,11 +101,13 @@ const CSS = `
 .dq-dlg .say{font-style:italic;font-size:clamp(14px,2.2vw,18px);line-height:1.28;margin-top:2px;min-height:1.28em}
 /* portrait: subtitles stay above the thumb cluster (its top is ~160-195px from the bottom), toast clears the objective/boss block */
 @media (orientation:portrait){.dq-dlg{bottom:max(25%,172px);width:88vw;margin-left:-44vw}.dq-toast{top:max(21%,172px)}}
-.dq-lb{position:absolute;left:0;right:0;height:12vh;background:#0b0906;transition:transform .7s cubic-bezier(.2,.7,.2,1)}
-.dq-lb.t{top:0;transform:translateY(-101%)}.dq-lb.b{bottom:0;transform:translateY(101%)}
-.dq-card.on .dq-lb{transform:none}
-.dq-card .in{position:absolute;left:0;right:0;top:50%;transform:translateY(-56%) scale(.96);text-align:center;opacity:0;transition:opacity .9s ease .25s,transform 4.5s cubic-bezier(.1,.6,.2,1) .25s;padding:26px 16px;background:radial-gradient(ellipse at 50% 50%,rgba(11,9,6,.6),rgba(11,9,6,0) 70%)}
-.dq-card.on .in{opacity:1;transform:translateY(-56%)}
+.dq-card{z-index:0;pointer-events:none}
+.dq-lb{position:absolute;left:0;right:0;height:7vh;pointer-events:none;opacity:0;transition:opacity .8s ease}
+.dq-lb.t{top:0;background:linear-gradient(rgba(11,9,6,.82),rgba(11,9,6,.4) 55%,rgba(11,9,6,0))}
+.dq-lb.b{bottom:0;background:linear-gradient(rgba(11,9,6,0),rgba(11,9,6,.4) 45%,rgba(11,9,6,.82))}
+.dq-card.on .dq-lb{opacity:1;transition:opacity .6s ease}
+.dq-card .in{position:absolute;left:0;right:0;top:18%;transform:scale(.97);pointer-events:none;text-align:center;opacity:0;transition:opacity .8s ease,transform .8s ease;padding:22px 16px;background:radial-gradient(ellipse 44% 50% at 50% 50%,rgba(11,9,6,.66),rgba(11,9,6,.3) 55%,rgba(11,9,6,0) 100%)}
+.dq-card.on .in{opacity:1;transform:none;transition:opacity .6s ease,transform 4.5s cubic-bezier(.1,.6,.2,1)}
 .dq-card h2{margin:0;font-family:var(--font-display);font-weight:700;font-size:clamp(22px,6vw,46px);letter-spacing:.3em;margin-right:-.3em;color:var(--parchment);line-height:1.15}
 .dq-card p{margin:6px 0 0;font-style:italic;font-size:clamp(14px,3.4vw,20px);color:var(--gold)}
 .dq-orn{display:block;margin:8px auto 0;width:min(60vw,240px);height:12px;stroke:var(--gold);fill:var(--gold);stroke-width:1}
@@ -153,11 +155,13 @@ const CSS = `
 @media (orientation:portrait){
   .dq-logo{font-size:13vw;margin-top:6vh}
   .dq-logo i{display:block}
-  .dq-card .in{top:30%}
-  .dq-lb{height:8vh}
+  .dq-card .in{top:16%;background:radial-gradient(ellipse 50% 50% at 50% 50%,rgba(11,9,6,.66),rgba(11,9,6,.3) 55%,rgba(11,9,6,0) 100%)}
+  .dq-lb{height:5vh}
   .dq-title{background:linear-gradient(rgba(11,9,6,.8),rgba(11,9,6,0) 40%,rgba(11,9,6,0) 62%,rgba(11,9,6,.86))}
 }
 @media (max-height:340px){.dq-epi{display:none}}
+/* short landscape phones: keep the chapter block compact so it clears the rider's head */
+@media (orientation:landscape) and (max-height:480px){.dq-card .in{top:15%;padding:12px 16px}.dq-card h2{font-size:clamp(22px,4.6vw,38px)}.dq-card .dq-orn{display:none}}
 /* iPhone landscape with Safari's bar showing (~300-350px tall): panels cannot scroll (touch-action:none), so compact them to fit */
 @media (max-height:372px){.dq-panel{padding:9px 16px 11px}.dq-how{font-size:12.5px;line-height:1.22;margin-top:6px}.dq-how li{margin-bottom:4px}.dq-panel .col{margin-top:7px;gap:6px}.dq-panel .dq-btn,.dq-end .dq-btn{min-height:40px}.dq-stats{margin:7px 0 9px;padding:6px 0}.dq-end .epi{margin-top:3px}}
 @keyframes dqTap{0%,100%{opacity:.66}50%{opacity:1}}

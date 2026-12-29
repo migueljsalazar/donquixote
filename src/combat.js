@@ -193,15 +193,24 @@ function resolveHit(game, enemy, wp, point, impactSpeed, trample) {
     fx.burst('dust', hitPoint, { count: 8, dir });
   } else {
     const strength = clamp(damage / 90, 0, 1);
-    fx.hitstop(0.05 + 0.09 * strength);
-    fx.shake(0.25 + 0.6 * strength, 0.35);
-    fx.impact(strength);
+    const isHeart = !!wp && wp.id === 'heart';
+    if (isHeart && crit) {
+      // THE moment: a full-gallop lance through the heart. Replaces the generic feel calls for this hit.
+      fx.hitstop(0.14);
+      fx.shake(1, 0.6);
+      fx.impact(1);
+      fx.slowmo(0.2, 0.9);
+    } else {
+      fx.hitstop(0.05 + 0.09 * strength);
+      fx.shake(0.25 + 0.6 * strength, 0.35);
+      fx.impact(strength);
+      if (crit || killed) fx.slowmo(0.22, crit && killed ? 1.1 : 0.5);
+    }
     fx.burst('sparks', hitPoint, { count: Math.round(10 + 30 * strength), dir });
-    if (crit || killed) fx.slowmo(0.22, crit && killed ? 1.1 : 0.5);
 
     // The lance only breaks on a solid, fast blow, and never more often than one solid hit in four.
     if (!glancing) solidSinceShatter++;
-    if (!glancing && !killed && impactSpeed >= SHATTER_SPEED && solidSinceShatter > SHATTER_GAP && (shatter || damage > 60) && rnd() < 0.5) {
+    if (!glancing && !killed && !isHeart && enemy.alive !== false && impactSpeed >= SHATTER_SPEED && solidSinceShatter > SHATTER_GAP && (shatter || damage > 60) && rnd() < 0.5) {
       solidSinceShatter = 0;
       p.breakLance(hitPoint);
       fx.burst('splinters', hitPoint, { count: 24, dir });

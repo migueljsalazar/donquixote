@@ -750,7 +750,7 @@ function updateFight(g, dt, playing) {
     g.linger = nearFoot >= 0 ? g.linger + dt : Math.max(0, g.linger - dt * 2);
     if (g.cooldown <= 0) {
       if (nearFoot >= 0 && g.linger > 0.7) startAction(g, 'stomp', nearFoot);
-      else if (pdist < 9.5 * g.s && Math.abs(rel) < 1.5 && (pdist < 6.5 * g.s || Math.abs(rel) > 0.75 || (g.armToggle & 1))) {
+      else if (pdist > 6 && pdist < Math.max(13, 9.5 * g.s) && Math.abs(rel) < 1.31 && (Math.abs(rel) > 0.75 || !(g.armToggle & 1))) {
         // scythe with the arm on the far side so the sail crosses the rider's path
         startAction(g, 'sweep', rel > 0 ? 1 : 0);
       } else if (pdist < 13 * g.s && Math.abs(rel) < 0.95) startAction(g, 'slam', rel > 0 ? 0 : 1);
@@ -783,6 +783,13 @@ function updateFight(g, dt, playing) {
         if (k > 0.4) { restPose(); T.ty = sd * -0.3 * (1 - k); }
       }
     } else if (g.action === 'slam') {
+      if (t < wind * 0.7) {                                         // lead the rider: track where a straight line puts him at impact, then commit
+        const tl = wind - t + strike, reach = 13 * g.s;
+        let lx = dx + Math.sin(pl.yaw) * pl.speed * tl, lz = dz + Math.cos(pl.yaw) * pl.speed * tl;
+        const ld = Math.min(Math.hypot(lx, lz), reach);
+        g.aim = clamp(angleDiff(g.yaw, Math.atan2(lx, lz)), -0.85, 0.85);
+        g.aimBend = lerp(0.95, -0.05, clamp01((ld / g.s - 6) / 4.5));
+      }
       T.ty = g.aim;
       if (t < wind) {                                               // rear back, fist hauled high overhead
         T.tp = -0.22; T.hd = 0.05; setArm(a, -2.95, 0.22, -0.2); setArm(1 - a, 0.3, 0.5, -0.5); lam = 3.4; T.wing = -0.35;
@@ -827,7 +834,7 @@ function updateFight(g, dt, playing) {
     }
     if (t >= wind + strike + recover) {
       g.action = 'none'; hz[0].active = false; hz[1].active = false; hz[3].active = false;
-      g.cooldown = lerp(4, 2.2, tier / 3) * (0.85 + 0.3 * hash1(g.armToggle * 5 + 1));
+      g.cooldown = Math.max(tier === 0 ? 2.4 : 1.3, lerp(4, 2.2, tier / 3) * (tier > 0 ? 0.8 : 1) * (0.85 + 0.3 * hash1(g.armToggle * 5 + 1)));
       g.linger = 0;
     }
   }

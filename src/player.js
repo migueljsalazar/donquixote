@@ -305,7 +305,7 @@ function snap(game) {
   S.steer = 0; S.recoil = 0; S.rear = 0; S.dead = false; S.deathT = 0;
   S.winded = false; S.spurIdle = 0; S.prevSpur = false; S.bumpCd = 0;
   S.pitch = 0; S.roll = 0;
-  p.vel.set(0, 0, 0); p.turn = 0; p.gait = 'idle';
+  p.vel.set(0, 0, 0); p.turn = 0; p.gait = 'idle'; kbPending = false;
   p.pos.y = game.world.heightAt(p.pos.x, p.pos.z);
   placeRoot(p);
   // let the models settle into their rest pose instantly, then refresh the lance points
@@ -439,11 +439,20 @@ function ride(dt, game) {
   }
   p.turn = damp(p.turn, S.steer * clamp01(0.35 + p.speed / 12), 5, dt);
 
+  // ---- knockback from a hurt since the last step: ours only if nobody else (combat) already threw us
+  if (kbPending) {
+    kbPending = false;
+    if (!(Math.hypot(p.vel.x, p.vel.z) >= 1)) { p.vel.x = kbNx * kbK; p.vel.z = kbNz * kbK; }
+    const kl = Math.hypot(p.vel.x, p.vel.z);
+    if (kl > kbCap) { const s = kbCap / kl; p.vel.x *= s; p.vel.z *= s; }
+  }
+
   // ---- integrate
   p.pos.x += (Math.sin(p.yaw) * p.speed + p.vel.x) * dt;
   p.pos.z += (Math.cos(p.yaw) * p.speed + p.vel.z) * dt;
   const decay = Math.exp(-4.5 * dt);
   p.vel.x *= decay; p.vel.z *= decay; p.vel.y = 0;
+  if (!(p.vel.x * p.vel.x + p.vel.z * p.vel.z > 0.09)) { p.vel.x = 0; p.vel.z = 0; }   // dead within ~0.8 s (also clears NaN)
 
   collide(dt, game);
 
@@ -470,6 +479,9 @@ function ride(dt, game) {
   const s = p.speed;
   p.gait = GAITS[s < 0.3 ? 0 : s < 2 ? 1 : s < 5.5 ? 2 : s < 10 ? 3 : 4];
 }
+
+// deferred knockback request written by the 'player:hurt' listener, consumed by the next update()
+let kbPending = false, kbNx = 0, kbNz = 0, kbK = 0, kbCap = 9;
 
 /** Push the horse out of enemy bodies and scenery circles; bleed speed by how square the impact is. */
 function collide(dt, game) {
@@ -543,8 +555,12 @@ function bind(game) {
       const d = Math.hypot(dx, dz);
       if (d > 0.01) { nx = dx / d; nz = dz / d; }
     }
-    const k = blocked ? 2.2 : lerp(4, 7, clamp01(((e && e.amount) || 0) / 40));
-    p.vel.x += nx * k; p.vel.z += nz * k;
+    // Knockback is resolved in the next update(), not here: combat.js adds its own hazard.knock to
+    // p.vel right AFTER this synchronous event returns, so adding ours now would double the throw.
+    kbPending = true;
+    kbNx = nx; kbNz = nz;
+    kbK = blocked ? 2.2 : lerp(4, 7, clamp01(((e && e.amount) || 0) / 40));
+    kbCap = blocked ? 5 : 9;
     S.recoil = blocked ? 0.45 : 1;
     S.rear = Math.max(S.rear, blocked ? 0.25 : 0.7);
     if (!blocked) p.speed *= 0.7;

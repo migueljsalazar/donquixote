@@ -27,6 +27,7 @@ const S = {
   yaw: 0, anchorY: 0, charge: 0, giantW: 0, fov: FOV_REST, portrait: 0, snap: true,
   pos: new THREE.Vector3(0, 4, -10), look: new THREE.Vector3(0, 2, 8), giantPt: new THREE.Vector3(),
   giantDist: 1e9,
+  stag: 0, heartPt: new THREE.Vector3(),   // staggered-giant framing weight + smoothed heart position
 };
 // ---- cinematic layer
 const cine = {
@@ -104,7 +105,7 @@ function solveChase(game, dt) {
   const p = game.player, world = game.world;
   const px = p.pos.x, py = p.pos.y, pz = p.pos.z;
   const snap = S.snap;
-  if (snap) { S.yaw = p.yaw; S.anchorY = py; S.charge = 0; S.giantW = 0; S.fov = FOV_REST; }
+  if (snap) { S.yaw = p.yaw; S.anchorY = py; S.charge = 0; S.giantW = 0; S.stag = 0; S.fov = FOV_REST; }
 
   S.yaw = dampAngle(S.yaw, p.yaw, 3.2, dt);                 // lagged heading: the camera swings wide in turns
   S.anchorY = damp(S.anchorY, py, 5, dt);                   // soft vertical follow, never the raw gallop bob
@@ -125,12 +126,27 @@ function solveChase(game, dt) {
   }
   S.giantW = damp(S.giantW, giantTarget, 2.2, dt);
   const gw = S.giantW;
+  // --- staggered colossus (kneeling, heart exposed): back off and aim at the heart so the target reads
+  let stagTarget = 0;
+  if (giant && giant.staggered === true && giant.weakPoints) {
+    const wps = giant.weakPoints;
+    for (let i = 0; i < wps.length; i++) {
+      const wp = wps[i];
+      if (!wp || wp.id !== 'heart' || !wp.active || !wp.pos) continue;
+      stagTarget = 1 - smoothstep(40, 80, S.giantDist);
+      if (S.stag < 0.01) S.heartPt.copy(wp.pos); else S.heartPt.lerp(wp.pos, 1 - Math.exp(-5 * dt));
+      break;
+    }
+  }
+  S.stag = damp(S.stag, stagTarget, 2.5, dt);
+  const st = S.stag;
 
   // --- boom
   let boom = lerp(BOOM, CHARGE_BOOM, ch) + sprint * 0.6;
   let height = lerp(HEIGHT, CHARGE_HEIGHT, ch);
   boom = lerp(boom, GIANT_BOOM, gw * (0.85 - 0.4 * ch));
   height = lerp(height, GIANT_HEIGHT, gw);
+  boom += 3 * st; height += 1.2 * st;                       // staggered giant: further back and higher
   boom *= lerp(1, PORTRAIT_SCALE, pf);
   height *= lerp(1, PORTRAIT_SCALE, pf);
   const side = CHARGE_SIDE * ch;                            // metres to the rider's RIGHT (lance side)
@@ -178,6 +194,11 @@ function solveChase(game, dt) {
     const gx = S.giantPt.x - px, gz = S.giantPt.z - pz, gl = Math.hypot(gx, gz) || 1;
     const facing = (gx * hx + gz * hz) / gl;
     _look.lerp(S.giantPt, gw * 0.6 * smoothstep(-0.25, 0.5, facing) * (1 - 0.4 * ch));
+  }
+  if (st > 0.001) {
+    // heart near screen centre (the rider-in-frame clamp below keeps the horse in the lower third)
+    const sx = S.heartPt.x - px, sz = S.heartPt.z - pz, sl = Math.hypot(sx, sz) || 1;
+    _look.lerp(S.heartPt, st * 0.8 * smoothstep(-0.25, 0.5, (sx * hx + sz * hz) / sl));
   }
   if (snap) S.look.copy(_look); else S.look.lerp(_look, 1 - Math.exp(-8 * dt));
 

@@ -218,6 +218,7 @@ const S = {
   impulse: 0, speedBlur: 0, clock: 0, rayVis: 0,
   // adaptive resolution governor
   avgMs: 16, sinceStart: 0, slowT: 0, fastT: 0, cooldown: 0, manual: false, pinHits: 0, pinned30: false,
+  recov: 0, recovAge: 99, recovLock: false,
 };
 const M = {};               // materials
 let quad = null, quadScene = null, quadCam = null, black = null;
@@ -456,12 +457,15 @@ function renderFrame() {
 // --------------------------------------------------------------------------- adaptive resolution
 function ratioCap(game) {
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const tier = game.quality.tier;
-  return Math.min(dpr, tier === 2 ? 2 : tier === 1 ? 1.5 : 1);
+  const q = game.quality, tier = q.tier;
+  // Same ceiling the tier starts from (phones sit a notch below native), so a recovery only ever restores
+  // resolution the governor shed — it never climbs past the starting point.
+  return Math.min(dpr, tier === 2 ? (q.mobile ? 1.5 : 2) : tier === 1 ? (q.mobile ? 1.25 : 1.5) : 1);
 }
 
 function resetGovernor() {
   S.sinceStart = 0; S.slowT = 0; S.fastT = 0; S.cooldown = 0; S.avgMs = 16;
+  S.recov = 0; S.recovAge = 99; S.recovLock = false;
 }
 
 function governor(game) {
@@ -470,6 +474,7 @@ function governor(game) {
   S.sinceStart += raw;
   if (S.sinceStart < 2) return;
   S.avgMs = damp(S.avgMs, raw * 1000, 4, raw);
+  if (S.recovAge < 99) S.recovAge += raw;   // seconds since the last resolution recovery (runs through cooldowns)
   if (S.cooldown > 0) { S.cooldown -= raw; S.slowT = 0; S.fastT = 0; return; }
 
   const q = game.quality;
@@ -485,20 +490,26 @@ function governor(game) {
         if (!S.pinned30 && S.avgMs > 31 && S.avgMs < 36) {
           if (++S.pinHits > 3) { S.pinned30 = true; S.slowT = 0; return; }
         } else S.pinHits = 0;
+        if (S.recovAge < 10) S.recovLock = true;   // the recovery did not hold: no more this run
         game.setPixelRatio(Math.max(floor, q.pixelRatio - 0.15));
         S.slowT = 0; S.cooldown = 3;
       }
     } else if (S.slowT >= 4 && q.tier > 0) {
+      if (S.recovAge < 10) S.recovLock = true;
       game.setQualityTier(q.tier - 1);
       // applyTier resets pixelRatio to the new tier's cap (e.g. 1.0 -> 1.5): a "downgrade" must not ADD pixels
       if (q.pixelRatio > floor + 0.001) game.setPixelRatio(floor);
       S.slowT = 0; S.cooldown = 3;
     }
-  } else if (S.avgMs < 13) {
+  } else if (S.avgMs < 17.6) {
+    // Recovery. A 60 Hz display never reports less than ~16.7 ms, so "steady 60 fps for 8 s" is the signal
+    // that there is headroom again. One step at a time, at most 3 per run, and never again in this run once
+    // a recovery has been followed by a drop within 10 s (recovLock) — so it cannot oscillate.
     S.fastT += raw; S.slowT = 0;
     const cap = ratioCap(game);
-    if (S.fastT >= 6 && q.pixelRatio < cap - 0.001) {
+    if (S.fastT >= 8 && !S.recovLock && S.recov < 3 && q.pixelRatio < cap - 0.001) {
       game.setPixelRatio(Math.min(cap, q.pixelRatio + 0.15));
+      S.recov++; S.recovAge = 0;
       S.fastT = 0; S.cooldown = 3;
     }
   } else {
