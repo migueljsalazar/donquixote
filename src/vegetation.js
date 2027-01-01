@@ -75,7 +75,9 @@ void main(){
   float fade = 1.0 - smoothstep(uFadeNear, uFadeFar, dist + rnd * 9.0);
   float h = aData.x * fade;
   float c = cos(aData.y), s = sin(aData.y);
-  float wide = (0.65 + 0.55 * aData.x) * (1.0 + dist * 0.03);     // far tufts widen to hold coverage
+  // far tufts widen to hold coverage; at the fade ring the width goes with the height, so a vanishing tuft
+  // collapses to nothing instead of lingering as a flat, edge-on sliver
+  float wide = (0.65 + 0.55 * aData.x) * (1.0 + dist * 0.03) * smoothstep(0.0, 0.3, fade);
   vec2 lp = vec2(position.x * c - position.z * s, position.x * s + position.z * c) * wide;
   // wind: big gust fronts travelling downwind + per-tuft flutter
   float ws = length(uWind); vec2 wd = uWind / max(ws, 1e-3);
@@ -104,7 +106,9 @@ uniform float uSunI, uMad, uTime;
 varying vec3 vCol; varying vec3 vWorld; varying vec3 vInfo;
 #include <fog_pars_fragment>
 void main(){
-  float t = vInfo.x;
+  // MSAA shades partly covered pixels at a centre that can lie far outside a sub-pixel blade, where the
+  // interpolated bend weight runs way past 0..1 and its powers turn into black/white sparkles: clamp it.
+  float t = clamp(vInfo.x, 0.0, 1.0);
   vec3 alb = vCol * mix(0.42, 1.0, smoothstep(0.0, 0.55, t));        // root occlusion
   alb *= 1.0 + 0.3 * t * t;                                         // sun-bleached tips
   float head = smoothstep(0.52, 0.66, t);
