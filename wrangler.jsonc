@@ -1,0 +1,7 @@
+// Serves the game on Cloudflare as plain static files: no Worker script and no build step.
+// .assetsignore decides which files in this folder are public.
+{
+  "name": "donquixote",
+  "compatibility_date": "2026-12-31",
+  "assets": { "directory": "." }
+}

@@ -12,6 +12,17 @@ npm install        # only needed for the dev tools below
 npm start          # http://127.0.0.1:8080
 ```
 
+## Deploying
+
+`wrangler.jsonc` serves this folder on Cloudflare as static files, with no build step:
+
+```
+npx wrangler deploy
+```
+
+Only the paths listed in `.assetsignore` are public. A new file the game loads from outside `src/`
+or `vendor/` has to be added there.
+
 ## Controls
 
 | | Touch | Keyboard |
