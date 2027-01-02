@@ -1,0 +1,14 @@
+{
+  "name": "donquixote",
+  "version": "1.0.0",
+  "description": "Don Quixote — The Giants of La Mancha. A 3D jousting action game for mobile Safari (no build step).",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node tools/serve.mjs 8080",
+    "smoke": "node tools/smoke.mjs"
+  },
+  "devDependencies": {
+    "three": "0.170.0"
+  }
+}

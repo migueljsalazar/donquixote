@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Don Quixote — The Giants of La Mancha</title>
+<meta name="claude:search" content="Don Quixote: The Giants of La Mancha is a 3D action game played in the browser on a phone. You ride the horse Rocinante across a golden plain, steer with a thumb stick, lower your lance and charge windmills that turn into towering giants. It looks like a cinematic sunset landscape with a knight on horseback. Also describable as a jousting game, horse riding game or Cervantes windmill game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Quixote">
+<meta name="theme-color" content="#0b0906">
+<!-- No apple-mobile-web-app-status-bar-style on purpose: with "black-translucent", iOS 27 leaves a dead strip
+     at the bottom of the Home Screen app, under the thumb controls (webkit.org/b/313800, webkit.org/b/336512). -->
+<link rel="apple-touch-icon" href="./icon.png">
+<link rel="icon" type="image/png" href="./icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<style>
+  :root {
+    --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px);
+    --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
+    --font-display: 'Cinzel', 'Trajan Pro', 'Times New Roman', serif;
+    --font-text: 'IM Fell English', 'Iowan Old Style', Georgia, serif;
+    --gold: #e9c77b; --parchment: #f1e3c2; --ink: #0b0906; --blood: #b3261e;
+  }
+  html, body {
+    margin: 0; width: 100%; height: 100%; background: #0b0906; color: #f1e3c2; overflow: hidden;
+    overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
+    font-family: var(--font-text);
+  }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  /* #ui is the root for every DOM overlay (hud.js, input.js). Children opt in to pointer events. */
+  #ui {
+    position: fixed; inset: 0; pointer-events: none; box-sizing: border-box; overflow: hidden;
+    padding: var(--sat) var(--sar) var(--sab) var(--sal);
+  }
+  #boot {
+    position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 60%, #2a1c0e 0%, #0b0906 70%); transition: opacity .8s ease; text-align: center;
+    padding: var(--sat) var(--sar) var(--sab) var(--sal);
+  }
+  #boot.done { opacity: 0; pointer-events: none; }
+  #boot h1 { font-family: var(--font-display); font-weight: 900; letter-spacing: .28em; margin: 0 0 .2em .28em; font-size: clamp(26px, 7vw, 54px); color: var(--gold); text-shadow: 0 0 30px rgba(233,199,123,.35); }
+  #boot p { font-style: italic; opacity: .75; margin: 0 1.5em 1.6em; font-size: clamp(13px, 3.4vw, 18px); }
+  #boot .track { width: min(60vw, 320px); height: 2px; background: rgba(233,199,123,.2); overflow: hidden; }
+  #boot-bar { height: 100%; width: 100%; background: var(--gold); transform: scaleX(0); transform-origin: 0 50%; transition: transform .2s linear; }
+  #boot-msg { margin-top: 12px; font-size: 11px; letter-spacing: .3em; text-transform: uppercase; opacity: .45; font-family: var(--font-display); }
+  #boot.fatal #boot-msg { opacity: 1; color: #ffb4a8; letter-spacing: .05em; text-transform: none; font-size: 14px; max-width: 80vw; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="ui"></div>
+<div id="boot">
+  <h1>DON QUIXOTE</h1>
+  <p>“…for you see there, friend Sancho, thirty or more monstrous giants.”</p>
+  <div class="track"><div id="boot-bar"></div></div>
+  <div id="boot-msg">saddling Rocinante</div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
